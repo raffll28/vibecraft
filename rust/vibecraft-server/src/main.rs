@@ -5,6 +5,7 @@
 //! shared state behind a mutex, one writer thread per WebSocket client fed
 //! by a channel, and inotify on the events file instead of polling.
 
+mod devices;
 mod http;
 mod inotify;
 mod ports;

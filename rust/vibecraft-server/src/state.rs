@@ -20,6 +20,9 @@ pub struct Config {
     pub events_file: PathBuf,
     pub max_events: usize,
     pub dist_dir: PathBuf,
+    /// Scan the local network for the bar (`VIBECRAFT_DEVICE_SCAN=0`: only
+    /// read the ARP table)
+    pub device_scan: bool,
 }
 
 fn env_path(name: &str, default: &str) -> PathBuf {
@@ -42,6 +45,7 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1000),
             dist_dir: find_dist_dir(),
+            device_scan: std::env::var("VIBECRAFT_DEVICE_SCAN").map_or(true, |v| v != "0"),
         }
     }
 }

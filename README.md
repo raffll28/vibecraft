@@ -86,6 +86,29 @@ open are remembered in `~/.vibecraft/data/ports.json` (random temporary
 ports aren't, and one off for 7 days is forgotten). Programs of other users (root services) show the
 usual service name for their port instead of the program.
 
+Down from the office is the **bar**: each device on your home network
+(phones, laptops, the TV, a Raspberry Pi...) is a person. The router tends
+the bar, this computer sits in the VIP armchair, everyone else takes a stool
+or a table. A device that joins the network walks in through the door; one
+that leaves goes gray for a few minutes and then walks out. A chalkboard by
+the door counts them. Name tags show, in this order, your nickname for the
+device, its name on the network, or its manufacturer and the end of its
+address. Nicknames go in `~/.vibecraft/devices-names.json`, by MAC address:
+
+```json
+{ "1c:af:4a:7a:41:f6": "Living room TV" }
+```
+
+The list comes from Linux's `/proc` (`GET /devices`, every 10 seconds while
+you're on that floor): the network of the default route (Docker's bridges are
+ignored) and the ARP table. Only devices that talked to this computer lately
+are in that table, so at most once a minute, and only while the bar is open,
+the server sends an empty UDP packet to each address of the network (a
+private /24 or smaller) for the kernel to find who answers. No ports or
+services are probed. `VIBECRAFT_DEVICE_SCAN=0` turns that off (and the name
+lookups with it). Devices seen are remembered in
+`~/.vibecraft/data/devices.json`; one gone for 7 days is forgotten.
+
 ## Configuration
 
 Environment variables of `vibecraft-server`, all optional:
@@ -97,6 +120,7 @@ Environment variables of `vibecraft-server`, all optional:
 | `VIBECRAFT_EVENTS_FILE` | `~/.vibecraft/data/events.jsonl` | Event log written by the hook |
 | `VIBECRAFT_MAX_EVENTS` | 1000 | Events kept in memory |
 | `VIBECRAFT_DIST_DIR` | `dist/` next to the repo | Built frontend |
+| `VIBECRAFT_DEVICE_SCAN` | 1 | `0`: the bar only reads the ARP table (no network scan, no name lookups) |
 
 ## Security
 
@@ -109,7 +133,8 @@ The monitor is only for your own machine:
   refused, so a page you visit can't post fake events or turn the server off.
   The WebSocket only accepts the page the server itself serves.
 - `GET /ports` (the server floor) lists the ports open on your computer and
-  their programs' names; the checks above keep it to the page itself.
+  their programs' names, and `GET /devices` (the bar) the devices on your
+  network; the checks above keep them to the page itself.
 
 ## Development
 

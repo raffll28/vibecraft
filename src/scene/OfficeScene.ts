@@ -1,7 +1,8 @@
 /**
  * OfficeScene: the 3D office. Owns the renderer, lights, the fixed camera,
- * the floors (the office with its people, the server floor above it), who
- * sits where (desks and lounge spots), the door and the render loop.
+ * the floors (the bar below, the office with its people, the server floor
+ * above: see floors.ts), who sits where in the office (desks and lounge
+ * spots), its door and the render loop.
  *
  * Floors share the same place and camera: only the current one is visible,
  * and switching re-renders the (otherwise static) shadow map once.
@@ -25,6 +26,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { ZoneNotifications } from './ZoneNotifications.ts'
 import { FramePacer } from './framePacer.ts'
 import { SERVER_ROOM, ServerFloor } from './servers/ServerFloor.ts'
+import { BAR_ROOM, BarFloor } from './bar/BarFloor.ts'
+import { FLOORS, START_FLOOR } from './floors.ts'
 import { FOV, roomCorners, VIEW_DIRECTION } from './view.ts'
 import { buildRoom, PALETTE, setScreen, type Room } from './office/room.ts'
 import { DESKS, DOOR, LOUNGE_SPOTS, ROOM, type DeskSpot, type LoungeSpot } from './office/layout.ts'
@@ -39,15 +42,16 @@ const VIEW_MARGIN = 0.9
 /** Frame rate and simulation steps per second (fixed) */
 const FPS = 60
 
-/** Per floor, the corners of its room that the view must show */
-const FLOOR_CORNERS: THREE.Vector3[][] = [
-  roomCorners(ROOM.width, ROOM.depth, ROOM.wallHeight),
-  roomCorners(SERVER_ROOM.width, SERVER_ROOM.depth, SERVER_ROOM.wallHeight),
-]
-
-/** Floors, bottom to top */
-export const FLOORS = ['Office', 'Servers'] as const
-export type FloorIndex = 0 | 1
+/** A floor of the building, as the scene sees it */
+interface Floor {
+  group: THREE.Group
+  /** The corners of its room that the view must show */
+  corners: THREE.Vector3[]
+  /** Advance its animations (called only while it's shown) */
+  update(dt: number): void
+  /** It's shown again */
+  onShow?(): void
+}
 
 export class OfficeScene {
   readonly scene = new THREE.Scene()
@@ -59,7 +63,11 @@ export class OfficeScene {
   /** The office floor: the room, its people and their notifications */
   private office = new THREE.Group()
   readonly servers = new ServerFloor()
-  floor: FloorIndex = 0
+  readonly bar = new BarFloor()
+  /** By name, in the order of FLOORS */
+  private floors: Floor[]
+  /** The floor shown: an index into FLOORS */
+  floor = START_FLOOR
   private container: HTMLElement
   private workers = new Set<Worker>()
   private deskOwners: Array<string | null> = DESKS.map(() => null)
@@ -95,13 +103,34 @@ export class OfficeScene {
     environment.dispose()
     pmrem.dispose()
 
-    this.fitCamera()
     this.setupLights()
     this.room = buildRoom()
     this.office.add(this.room.group)
-    this.scene.add(this.office)
-    this.servers.group.visible = false
-    this.scene.add(this.servers.group)
+    const byName: Record<string, Floor> = {
+      Bar: {
+        group: this.bar.group,
+        corners: roomCorners(BAR_ROOM.width, BAR_ROOM.depth, BAR_ROOM.wallHeight),
+        update: dt => this.bar.update(dt),
+        onShow: () => this.bar.onShow(),
+      },
+      Office: {
+        group: this.office,
+        corners: roomCorners(ROOM.width, ROOM.depth, ROOM.wallHeight),
+        // Its people live on while other floors are shown (see step)
+        update: () => {},
+      },
+      Servers: {
+        group: this.servers.group,
+        corners: roomCorners(SERVER_ROOM.width, SERVER_ROOM.depth, SERVER_ROOM.wallHeight),
+        update: dt => this.servers.update(dt),
+      },
+    }
+    this.floors = FLOORS.map(f => byName[f.name])
+    this.floors.forEach((f, i) => {
+      f.group.visible = i === this.floor
+      this.scene.add(f.group)
+    })
+    this.fitCamera()
     this.renderer.shadowMap.needsUpdate = true
 
     this.notifications = new ZoneNotifications(this.office)
@@ -126,7 +155,7 @@ export class OfficeScene {
     /** The room's box on screen, in normalized device coordinates */
     const bounds = () => {
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-      for (const c of FLOOR_CORNERS[this.floor]) {
+      for (const c of this.floors[this.floor].corners) {
         p.copy(c).project(cam)
         minX = Math.min(minX, p.x)
         maxX = Math.max(maxX, p.x)
@@ -199,12 +228,13 @@ export class OfficeScene {
     this.office.add(worker.root)
   }
 
-  /** Show another floor (people keep living on theirs) */
-  setFloor(floor: FloorIndex): void {
-    if (floor === this.floor) return
+  /** Show another floor (an index into FLOORS; office people keep living on theirs) */
+  setFloor(floor: number): void {
+    if (floor === this.floor || !this.floors[floor]) return
+    this.floors[this.floor].group.visible = false
     this.floor = floor
-    this.office.visible = floor === 0
-    this.servers.group.visible = floor === 1
+    this.floors[floor].group.visible = true
+    this.floors[floor].onShow?.()
     // Each floor has its own framing (its room's size)
     this.fitCamera()
     // The shadow map only holds what was visible when it was rendered
@@ -216,8 +246,10 @@ export class OfficeScene {
     worker.dispose()
   }
 
-  /** The worker under the mouse, if any */
+  /** The office worker under the mouse, if any */
   pickWorker(raycaster: THREE.Raycaster): Worker | null {
+    // Office people are only clickable on their floor
+    if (!this.office.visible) return null
     let best: { worker: Worker; distance: number } | null = null
     for (const worker of this.workers) {
       const hit = raycaster.intersectObject(worker.pickable, true)[0]
@@ -280,7 +312,7 @@ export class OfficeScene {
     for (const worker of this.workers) worker.update(dt)
     this.updateDoor(dt)
     this.notifications.update(dt)
-    if (this.floor === 1) this.servers.update(dt)
+    this.floors[this.floor].update(dt)
   }
 
   start(): void {
@@ -312,6 +344,7 @@ export class OfficeScene {
     for (const worker of this.workers) worker.dispose()
     this.workers.clear()
     this.notifications.dispose()
+    this.bar.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }

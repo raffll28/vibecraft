@@ -9,8 +9,10 @@
 
 import './styles/index.css'
 import * as THREE from 'three'
-import { FLOORS, type FloorIndex, OfficeScene } from './scene/OfficeScene.ts'
+import { OfficeScene } from './scene/OfficeScene.ts'
+import { floorLabel, FLOORS, nextFloor } from './scene/floors.ts'
 import { parsePorts } from './scene/servers/ports.ts'
+import { parseDevices } from './scene/bar/devices.ts'
 import { OfficeSession } from './entities/OfficeSession.ts'
 import { accountColor, OTHER_COLORS } from './entities/accounts.ts'
 import { EventClient } from './events/EventClient.ts'
@@ -190,12 +192,21 @@ function updateStatus(connected: boolean, text?: string) {
 }
 
 // ============================================================================
-// Floors: the office, and the server floor with the ports open on this computer
+// Floors: the bar (devices on the network), the office, the server floor
+// (ports open on this computer)
 // ============================================================================
 
-/** How often the server floor asks for the open ports (only while shown) */
-const PORTS_POLL_MS = 5000
 const FLOOR_FADE_MS = 180
+
+/** What a floor asks the server for, and how often (only while it's shown) */
+interface FloorFeed {
+  url: string
+  everyMs: number
+  /** null: the server didn't answer */
+  apply(data: unknown | null): void
+  /** Ask again sooner than everyMs (e.g. a scan is running) */
+  soon?(): number | null
+}
 
 function setupFloors(): void {
   const scene = state.scene
@@ -204,41 +215,65 @@ function setupFloors(): void {
   const down = document.getElementById('floor-down') as HTMLButtonElement | null
   const label = document.getElementById('floor-label')
   const fade = document.getElementById('floor-fade')
-  let pollTimer: ReturnType<typeof setInterval> | null = null
   let switching = false
 
-  const pollPorts = async () => {
-    if (document.hidden) return
-    try {
-      const res = await fetch('/ports', { cache: 'no-store' })
-      scene.servers.setPorts(res.ok ? parsePorts(await res.json()) : null)
-    } catch {
-      scene.servers.setPorts(null)
-    }
+  const feeds: Record<string, FloorFeed> = {
+    Servers: {
+      url: '/ports',
+      everyMs: 5000,
+      apply: data => scene.servers.setPorts(data === null ? null : parsePorts(data)),
+    },
+    Bar: {
+      url: '/devices',
+      everyMs: 10000,
+      apply: data => scene.bar.setDevices(data === null ? null : parseDevices(data), Date.now()),
+      // The first scan takes a couple of seconds: show its result right away
+      soon: () => scene.bar.scanning ? 2500 : null,
+    },
   }
 
-  const show = (floor: FloorIndex) => {
-    scene.setFloor(floor)
-    if (label) label.innerHTML = `<strong>${floor + 1}F</strong><span>${FLOORS[floor]}</span>`
-    if (up) up.disabled = floor === FLOORS.length - 1
-    if (down) down.disabled = floor === 0
-    // Ask for ports only while the server floor is shown
-    if (floor === 1 && !pollTimer) {
-      pollPorts()
-      pollTimer = setInterval(pollPorts, PORTS_POLL_MS)
-    } else if (floor !== 1 && pollTimer) {
-      clearInterval(pollTimer)
-      pollTimer = null
+  // Polling of the floor shown; a new floor (or a stop) cancels the old one
+  let feedRun = 0
+  const startFeed = (feed: FloorFeed | undefined) => {
+    const run = ++feedRun
+    if (!feed) return
+    const poll = async () => {
+      if (run !== feedRun) return
+      if (!document.hidden) {
+        let data: unknown | null = null
+        try {
+          const res = await fetch(feed.url, { cache: 'no-store' })
+          if (res.ok) data = await res.json()
+        } catch {
+          data = null
+        }
+        if (run !== feedRun) return
+        feed.apply(data)
+      }
+      setTimeout(poll, feed.soon?.() ?? feed.everyMs)
     }
+    poll()
+  }
+
+  const show = (floor: number) => {
+    scene.setFloor(floor)
+    const info = FLOORS[floor]
+    if (label) label.innerHTML = `<strong>${floorLabel(info)}</strong><span>${info.name}</span>`
+    if (up) up.disabled = nextFloor(floor, 1) === null
+    if (down) down.disabled = nextFloor(floor, -1) === null
+    startFeed(feeds[info.name])
+    // Right-click → Dismiss only works on office people
+    const hint = document.getElementById('keybind-helper')
+    if (hint) hint.style.visibility = info.name === 'Office' ? '' : 'hidden'
   }
 
   const go = (delta: 1 | -1) => {
-    const floor = scene.floor + delta
-    if (switching || floor < 0 || floor >= FLOORS.length) return
+    const floor = nextFloor(scene.floor, delta)
+    if (switching || floor === null) return
     switching = true
     fade?.classList.add('visible')
     setTimeout(() => {
-      show(floor as FloorIndex)
+      show(floor)
       fade?.classList.remove('visible')
       switching = false
     }, FLOOR_FADE_MS)
@@ -246,6 +281,7 @@ function setupFloors(): void {
 
   up?.addEventListener('click', () => go(1))
   down?.addEventListener('click', () => go(-1))
+  show(scene.floor)
 }
 
 // ============================================================================

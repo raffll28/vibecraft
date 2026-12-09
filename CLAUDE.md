@@ -14,7 +14,8 @@ and monitor shows the same: free, busy, or needs the user.
 It only watches. Sessions are never created or driven from the browser.
 
 Upstairs (the arrows bottom-left) is the server floor: a rack per TCP port
-open on the computer, from `GET /ports`.
+open on the computer, from `GET /ports`. Downstairs is the bar: a person per
+device on the local network, from `GET /devices`.
 
 ## Architecture
 
@@ -78,6 +79,18 @@ framing) and inotify (direct libc FFI) are hand-written in
   `data/ports.json` next to the events file, written only on changes): a
   closed one is listed with `active: false` (the gray "disabled" status).
   Ephemeral-range ports aren't remembered; 7 days off and it's forgotten.
+- `devices.rs`: `GET /devices` → `{interface, network, gateway, scan,
+  scanning, scannedAt, devices: [{mac, ip, vendor, name, nickname, kind,
+  role, online, lastSeen, privateMac}]}`. The default route's interface
+  (`/proc/net/route`; docker bridges ignored), this computer (own IP via a
+  connected UDP socket, MAC from /sys), and `/proc/net/arp`. A background
+  scan at most every `SCAN_EVERY_MS` (only when `/devices` is asked):
+  an empty UDP datagram to port 9 of every address of a private /24-or-smaller
+  network makes the kernel ARP them; then manufacturers (`oui.txt`, streamed,
+  only for new MACs), reverse DNS (`getnameinfo` FFI) and a save. Remembered
+  in `data/devices.json` (`observe()`; 7 days gone → forgotten); nicknames
+  from `~/.vibecraft/devices-names.json`; `guess_kind()` by manufacturer.
+  `VIBECRAFT_DEVICE_SCAN=0` (the testkit sets it) only reads the ARP table.
 - `state.rs`: config from env vars, shared state behind a mutex, broadcast.
   Each WebSocket client has a writer thread fed by a bounded queue
   (`CLIENT_QUEUE_FRAMES`); a client that falls behind is disconnected.
@@ -213,11 +226,26 @@ every frame.
   one session, ~8 more per person.
 - `ZoneNotifications.ts`: floating text per session (`showForTool()`); it
   keeps the registered position vector, so it follows the person.
-- Floors (`FLOORS`, `setFloor()`): the office group (room, people, their
-  notifications) and `servers/ServerFloor.ts`, the same place and camera,
-  only one visible; switching re-renders the shadow map once, behind a
-  180 ms fade (`setupFloors()` in `main.ts`, which polls `/ports` every 5 s
-  only while the server floor is shown). People keep living downstairs.
+- Floors (`scene/floors.ts`: `FLOORS` bottom to top with their number,
+  `START_FLOOR` = the office; `tests/unit/floors.test.ts`): the bar
+  (`bar/BarFloor.ts`), the office group (room, people, their notifications)
+  and `servers/ServerFloor.ts`, the same place and camera, only one visible.
+  `OfficeScene` holds a `Floor` per entry (group, corners to frame, update,
+  onShow); switching re-renders the shadow map once, behind a 180 ms fade.
+  `setupFloors()` in `main.ts` polls each floor's feed only while it's shown
+  (`/ports` every 5 s, `/devices` every 10 s, sooner while a scan runs).
+  Office people keep living while another floor is shown; the bar freezes
+  and settles everyone without walking when shown again (`onShow`).
+- Bar floor: `bar/layout.ts` (pure, `tests/unit/barLayout.test.ts`: places
+  inside the room, routes clear of `furniture()`): bartender, VIP armchair,
+  6 stools, 4 tables × 2 chairs, 6 standing spots, all with a `path` from the
+  hub, joined by the office's `route()`. `SEAT_ORDER` alternates stools and
+  tables so name tags don't pile up. `bar/devices.ts` (pure,
+  `tests/unit/barDevices.test.ts`): `/devices` validation, `barGuests()`
+  (online, or gone less than `OFFLINE_LINGER_MS`: gray), `deviceLabel()`,
+  colors, `assignPlaces()` (router → bartender, this computer → VIP, people
+  keep their seat). `bar/room.ts` builds it with the Builder; the chalkboard
+  by the door is a canvas redrawn only when its text changes.
 - Server floor: smaller room (`SERVER_ROOM`) so it frames closer; 18 racks
   (6 per row, spaced wide for big screens on tall stands), filled front row
   first, ports in use before the ones that are off (`rackOrder`). Status

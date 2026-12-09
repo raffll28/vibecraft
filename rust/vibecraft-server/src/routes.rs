@@ -1,5 +1,6 @@
 //! HTTP routes: events from the hook, health, shutdown (the page's power
-//! button), the ports open on this computer (the server floor), and the built
+//! button), the ports open on this computer (the server floor), the devices on the
+//! local network (the bar), and the built
 //! frontend. URLs match exactly, query strings
 //! included. No CORS: the only browser client is the page this server serves.
 
@@ -52,6 +53,20 @@ pub fn handle(req: &Request, shared: &Shared, config: &Config) -> Response {
             200,
             &crate::ports::list(&config.events_file.with_file_name("ports.json"), now_ms()),
         ),
+        ("GET", "/devices") => {
+            let data = config.events_file.with_file_name("devices.json");
+            let paths = crate::devices::Paths {
+                nicknames: data.parent().and_then(Path::parent).map_or_else(
+                    || data.with_file_name("devices-names.json"),
+                    |d| d.join("devices-names.json"),
+                ),
+                memory: data,
+            };
+            Response::json(
+                200,
+                &crate::devices::list(&paths, config.device_scan, now_ms()),
+            )
+        }
         ("GET", "/health") => {
             let state = lock(shared);
             Response::json(

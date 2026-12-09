@@ -266,6 +266,8 @@ impl TestServer {
             .env("VIBECRAFT_PORT", port.to_string())
             .env("VIBECRAFT_HOST", "127.0.0.1")
             .env("VIBECRAFT_EVENTS_FILE", &env.events_file)
+            // Never probe the real network from tests
+            .env("VIBECRAFT_DEVICE_SCAN", "0")
             .stdin(Stdio::null())
             .stdout(out.try_clone().unwrap())
             .stderr(out);

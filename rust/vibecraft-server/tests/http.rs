@@ -114,6 +114,38 @@ fn ports_refuses_other_sites() {
     assert_eq!(res.status, 403);
 }
 
+#[test]
+fn devices_lists_this_computer() {
+    let env = TestEnv::new();
+    let server = TestServer::start(SERVER, &env, &[]);
+    let (status, body) = server.get_json("/devices");
+    assert_eq!(status, 200);
+    // Tests never probe the network
+    assert_eq!(body["scan"], false);
+    let devices = body["devices"].as_array().unwrap();
+    // On a machine with a default route, this computer comes first
+    if body["interface"].is_string() {
+        let own = &devices[0];
+        assert_eq!(own["role"], "self", "{body}");
+        assert_eq!(own["online"], true);
+        assert!(own["mac"].as_str().unwrap().len() == 17);
+        assert!(env.events_file.with_file_name("devices.json").exists());
+    }
+}
+
+#[test]
+fn devices_refuses_other_sites() {
+    let env = TestEnv::new();
+    let server = TestServer::start(SERVER, &env, &[]);
+    let res = server.request(
+        "GET",
+        "/devices",
+        None,
+        &[("Origin", "http://evil.example")],
+    );
+    assert_eq!(res.status, 403);
+}
+
 // ============================================================================
 // Browser checks: other sites can send requests to localhost too
 // ============================================================================
