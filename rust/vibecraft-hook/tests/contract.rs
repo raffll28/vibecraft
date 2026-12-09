@@ -71,6 +71,19 @@ fn lifecycle_events_carry_only_the_session() {
 }
 
 #[test]
+fn account_comes_from_the_claude_config_dir() {
+    let input = json!({ "hook_event_name": "Stop", "session_id": "s1", "cwd": "/w" });
+    for (dir, account) in [
+        ("/home/u/.claude-work", Some("work")),
+        ("/home/u/.claude-pessoal", Some("pessoal")),
+        ("/home/u/.claude", None),
+    ] {
+        let event = single_with(input.clone(), &[("CLAUDE_CONFIG_DIR", dir)]);
+        assert_eq!(event.get("account").and_then(Value::as_str), account, "{dir}");
+    }
+}
+
+#[test]
 fn notification_keeps_only_its_type() {
     assert_eq!(
         single(json!({

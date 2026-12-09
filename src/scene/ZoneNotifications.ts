@@ -74,6 +74,7 @@ const TOOL_STYLES: Record<string, { style: NotificationStyle; icon: string }> = 
 
   // Tasks
   Task: { style: 'success', icon: '🚀' },
+  Agent: { style: 'success', icon: '🚀' },
   TodoWrite: { style: 'info', icon: '☑️' },
 
   // Other
@@ -91,7 +92,7 @@ export class ZoneNotifications {
   private zonePositions: Map<string, THREE.Vector3> = new Map()
 
   // Configuration
-  private readonly BASE_Y = 2.5           // Starting height above zone
+  private readonly BASE_Y = 2.3           // Starting height (above the name tags)
   private readonly STACK_SPACING = 0.6    // Vertical space between stacked notifications
   private readonly MAX_STACK = 5          // Max notifications per zone
   private readonly FLOAT_DISTANCE = 1.5   // How far to float up
@@ -102,10 +103,11 @@ export class ZoneNotifications {
   }
 
   /**
-   * Register a zone's position for notifications
+   * Register where a zone's notifications appear. The vector is kept (not
+   * copied), so passing a moving object's position makes them follow it.
    */
   registerZone(zoneId: string, position: THREE.Vector3): void {
-    this.zonePositions.set(zoneId, position.clone())
+    this.zonePositions.set(zoneId, position)
   }
 
   /**

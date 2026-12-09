@@ -15,10 +15,11 @@ import { registerAnimationHandlers } from './animationHandlers.ts'
  * Call this once during app initialization
  */
 export function registerAllHandlers(): void {
-  registerNotificationHandlers()
+  // Status first: the others refine what the status set up
+  registerZoneHandlers()
   registerCharacterHandlers()
   registerSubagentHandlers()
-  registerZoneHandlers()
+  registerNotificationHandlers()
   registerAnimationHandlers()
 }
 

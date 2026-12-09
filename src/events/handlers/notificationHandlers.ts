@@ -1,7 +1,7 @@
 /**
  * Zone Notification Event Handlers
  *
- * Shows floating notifications above zones when tools complete.
+ * Shows floating notifications above a session's person when tools complete.
  * Uses ZoneNotifications system for tool-specific styling.
  */
 
@@ -12,7 +12,6 @@ import {
   formatSearchResult,
 } from '../../scene/ZoneNotifications.ts'
 import type { PostToolUseEvent } from '../../../shared/types.ts'
-import { getStationForTool } from '../../../shared/types.ts'
 
 /**
  * Register notification-related event handlers
@@ -20,7 +19,7 @@ import { getStationForTool } from '../../../shared/types.ts'
 export function registerNotificationHandlers(): void {
   // Tool completion notifications
   eventBus.on('post_tool_use', (event: PostToolUseEvent, ctx) => {
-    if (!event.success || !ctx.scene) return
+    if (!event.success || !ctx.scene || ctx.instant) return
 
     const input = event.toolInput
     const fileName = input.file_path?.split('/').pop() || input.file_path
@@ -74,7 +73,8 @@ export function registerNotificationHandlers(): void {
         }
         break
       }
-      case 'Task': {
+      case 'Task':
+      case 'Agent': {
         if (input.description) notificationText = input.description.slice(0, 25)
         break
       }
@@ -84,18 +84,9 @@ export function registerNotificationHandlers(): void {
       }
     }
 
-    // Show notification using zone notifications system
+    // Floats up above the session's person
     if (notificationText) {
-      ctx.scene.zoneNotifications.showForTool(event.sessionId, event.tool, notificationText)
-
-      // Also update station panels with tool history
-      const station = getStationForTool(event.tool)
-      if (station !== 'center') {
-        ctx.scene.stationPanels.addToolUse(event.sessionId, station, {
-          text: notificationText,
-          success: event.success,
-        })
-      }
+      ctx.scene.notifications.showForTool(event.sessionId, event.tool, notificationText)
     }
   })
 }

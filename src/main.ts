@@ -1,24 +1,23 @@
 /**
  * Vibecraft - Main Entry Point
  *
- * A 3D monitor for the Claude Code sessions running in your terminals.
- * Each session gets a zone named after its directory, with a robot that
- * moves between workstations as Claude uses tools, and a status light:
- * green free, yellow busy, red needs you (see events/zoneStatus.ts).
+ * A 3D office that monitors the Claude Code sessions running in your
+ * terminals. Each session is a person who comes in through the door and gets
+ * a desk: they type there while Claude works, relax in the lounge when it's
+ * free, and wave with a red "!" when it needs you (see events/zoneStatus.ts).
  */
 
 import './styles/index.css'
 import * as THREE from 'three'
-import { WorkshopScene, type Zone } from './scene/WorkshopScene.ts'
-import { Claude } from './entities/ClaudeMon.ts'      // Robot buddy character
-import { SubagentManager } from './entities/SubagentManager.ts'
+import { OfficeScene } from './scene/OfficeScene.ts'
+import { OfficeSession } from './entities/OfficeSession.ts'
+import { accountColor, OTHER_COLORS } from './entities/accounts.ts'
 import { EventClient } from './events/EventClient.ts'
 import { eventBus, type EventContext, type EventType } from './events/EventBus.ts'
 import { registerAllHandlers } from './events/handlers/index.ts'
 import type { ClaudeEvent } from '../shared/types.ts'
 import { DEFAULTS } from '../shared/defaults.ts'
 import { ContextMenu, type ContextMenuContext } from './ui/ContextMenu.ts'
-import { setupKeyboardShortcuts } from './ui/KeyboardShortcuts.ts'
 
 // ============================================================================
 // Configuration
@@ -31,43 +30,32 @@ const WS_URL = `ws://${location.host}`
 // State
 // ============================================================================
 
-/** Per-session state */
-interface SessionState {
-  claude: Claude
-  subagents: SubagentManager
-  zone: Zone
-  color: number
-  /** Zone label: the directory name, with " (2)" etc. for repeats */
-  name: string
-}
-
 interface AppState {
-  scene: WorkshopScene | null
+  scene: OfficeScene | null
   client: EventClient | null
-  sessions: Map<string, SessionState>
-  focusedSessionId: string | null  // Currently focused session for the camera
-  hasAutoOverviewed: boolean  // Whether we've done initial auto-overview for 2+ sessions
-  userChangedCamera: boolean  // Whether user has manually changed camera (to avoid overriding)
+  sessions: Map<string, OfficeSession>
+  /** Replaying history: people go straight to their places */
+  replaying: boolean
+  colorIndex: number
 }
 
 const state: AppState = {
   scene: null,
   client: null,
   sessions: new Map(),
-  focusedSessionId: null,
-  hasAutoOverviewed: false,
-  userChangedCamera: false,
+  replaying: false,
+  colorIndex: 0,
 }
 
 // ============================================================================
-// Sessions and Zones
+// Sessions
 // ============================================================================
 
 /**
- * Zone name for a session: its directory name, or "name (2)", "name (3)"...
+ * Name for a session: its directory name, or "name (2)", "name (3)"...
  * when other live sessions already use it (the lowest free number is reused)
  */
-function zoneNameFor(cwd: string, sessionId: string): string {
+function sessionNameFor(cwd: string, sessionId: string): string {
   const base = cwd.split('/').filter(Boolean).pop() || sessionId.slice(0, 8)
   const taken = new Set([...state.sessions.values()].map(s => s.name))
   if (!taken.has(base)) return base
@@ -78,88 +66,39 @@ function zoneNameFor(cwd: string, sessionId: string): string {
 }
 
 /**
- * Get or create the zone for an event's session. Returns null for events that
- * shouldn't create one: stale history, or a session that is ending.
+ * Get or create the event's session. Returns null for events that shouldn't
+ * bring anyone in: stale history, or a session that is ending.
  */
-function getOrCreateSession(event: ClaudeEvent): SessionState | null {
-  const sessionId = event.sessionId
-  let session = state.sessions.get(sessionId)
-  if (session) return session
-
-  if (!state.scene) {
-    throw new Error('Scene not initialized')
+function getOrCreateSession(event: ClaudeEvent): OfficeSession | null {
+  const existing = state.sessions.get(event.sessionId)
+  if (existing) {
+    // Sessions seen before the hook reported accounts get their color late
+    const color = accountColor(event.account)
+    if (color !== null) existing.recolor(color)
+    return existing
   }
+  if (!state.scene) return null
 
-  // Events older than this don't create zones (avoids reviving old history)
+  // Events older than this don't bring people in (avoids reviving old history)
   const isRecent = Date.now() - event.timestamp < DEFAULTS.SESSION_MAX_AGE_MS
-  if (!isRecent || event.type === 'session_end') {
-    return null
-  }
+  if (!isRecent || event.type === 'session_end') return null
 
-  const name = zoneNameFor(event.cwd, sessionId)
-  const zone = state.scene.createZone(sessionId)
-  state.scene.updateZoneLabel(sessionId, name)
-
-  // Create Claude with matching color, positioned at zone center
-  const claude = new Claude(state.scene, {
-    color: zone.color,
-    startStation: 'center',
-    startPosition: zone.stations.get('center')?.position,
-  })
-
-  session = {
-    claude,
-    subagents: new SubagentManager(state.scene, zone),
-    zone,
-    color: zone.color,
-    name,
-  }
-
-  state.sessions.set(sessionId, session)
-  console.log(`Created zone "${name}" for session ${sessionId.slice(0, 8)}`)
-
-  // Focus on first session; show everything once there are several
-  if (state.sessions.size === 1) {
-    focusSession(sessionId)
-  } else if (!state.hasAutoOverviewed && !state.userChangedCamera) {
-    state.hasAutoOverviewed = true
-    state.scene.setOverviewMode()
-  }
-
+  const name = sessionNameFor(event.cwd, event.sessionId)
+  // Shirt by account (work blue, personal green), others in turn
+  const color = accountColor(event.account) ??
+    OTHER_COLORS[state.colorIndex++ % OTHER_COLORS.length]
+  const session = new OfficeSession(state.scene, event.sessionId, name, color)
+  state.sessions.set(event.sessionId, session)
+  console.log(`"${name}" arrived (session ${event.sessionId.slice(0, 8)})`)
   return session
 }
 
-/**
- * Remove a session's zone (when it ends, or when dismissed)
- */
+/** The session walks out (when it ends, or when dismissed) */
 function removeSession(sessionId: string): void {
   const session = state.sessions.get(sessionId)
-  if (session) {
-    session.claude.dispose()
-    state.sessions.delete(sessionId)
-  }
-  if (state.scene?.zones.has(sessionId)) {
-    state.scene.deleteZone(sessionId)
-  }
-  if (state.focusedSessionId === sessionId) {
-    state.focusedSessionId = null
-  }
-}
-
-/**
- * Focus camera on a specific session
- */
-function focusSession(sessionId: string): void {
-  const session = state.sessions.get(sessionId)
-  if (!session || !state.scene) return
-
-  state.focusedSessionId = sessionId
-  state.scene.focusZone(sessionId)
-
-  // Play a random idle animation when zone becomes active (if Claude is idle)
-  if (session.claude.state === 'idle' && 'playRandomIdleBehavior' in session.claude) {
-    (session.claude as { playRandomIdleBehavior: () => void }).playRandomIdleBehavior()
-  }
+  if (!session) return
+  session.leave(state.replaying)
+  state.sessions.delete(sessionId)
 }
 
 // ============================================================================
@@ -168,34 +107,20 @@ function focusSession(sessionId: string): void {
 
 function handleEvent(event: ClaudeEvent) {
   const session = getOrCreateSession(event)
-
-  // Character, subagents, notifications and the status light (EventBus handlers)
-  const eventContext: EventContext = {
+  const context: EventContext = {
     scene: state.scene,
-    session: session ? {
-      id: event.sessionId,
-      color: session.color,
-      claude: session.claude,
-      subagents: session.subagents,
-      zone: session.zone,
-    } : null,
+    session,
+    instant: state.replaying,
   }
-  eventBus.emit(event.type as EventType, event as any, eventContext)
+  eventBus.emit(event.type as EventType, event as any, context)
 
-  if (!session) return
-
-  // Pulse the zone to indicate activity
-  if (event.type === 'pre_tool_use' || event.type === 'user_prompt_submit') {
-    state.scene?.pulseZone(event.sessionId)
-  }
-
-  if (event.type === 'session_end') {
+  if (session && event.type === 'session_end') {
     removeSession(event.sessionId)
   }
 }
 
 // ============================================================================
-// Context Menu (dismissing zones)
+// Mouse: right-click a person to dismiss their session (the camera is fixed)
 // ============================================================================
 
 let contextMenu: ContextMenu | null = null
@@ -206,94 +131,38 @@ function handleContextMenuAction(action: string, context: ContextMenuContext): v
   }
 }
 
-function setupContextMenu(): void {
-  contextMenu = new ContextMenu({
-    onAction: handleContextMenuAction,
-  })
-}
-
-// ============================================================================
-// Mouse: focus zones, context menu
-// ============================================================================
-
 function setupMouseHandling(): void {
-  if (!state.scene) return
+  const scene = state.scene
+  if (!scene) return
+  contextMenu = new ContextMenu({ onAction: handleContextMenuAction })
 
   const raycaster = new THREE.Raycaster()
   const mouse = new THREE.Vector2()
-
-  // Track mousedown position to distinguish clicks from drags
-  let mouseDownPos: { x: number; y: number } | null = null
-  const CLICK_THRESHOLD = 5  // pixels - if moved more than this, it's a drag
-
-  // Helper to convert mouse event to normalized coordinates and raycast
-  const raycastFromMouse = (event: MouseEvent) => {
-    const rect = state.scene!.renderer.domElement.getBoundingClientRect()
+  const canvas = scene.renderer.domElement
+  /** The session whose person is under the mouse (subagents are not clickable) */
+  const sessionAt = (event: MouseEvent): OfficeSession | null => {
+    const rect = canvas.getBoundingClientRect()
     mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
     mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-    raycaster.setFromCamera(mouse, state.scene!.camera)
-  }
-
-  // Helper to find which zone was clicked (returns sessionId or null)
-  const findClickedZone = (): string | null => {
-    for (const [sessionId, zone] of state.scene!.zones) {
-      const intersects = raycaster.intersectObject(zone.group, true)
-      if (intersects.length > 0) return sessionId
-    }
-    // Also check Claude meshes (they're not in the zone group)
-    for (const [sessionId, session] of state.sessions) {
-      const intersects = raycaster.intersectObject(session.claude.mesh, true)
-      if (intersects.length > 0) return sessionId
+    raycaster.setFromCamera(mouse, scene.camera)
+    const worker = scene.pickWorker(raycaster)
+    if (!worker) return null
+    for (const session of state.sessions.values()) {
+      if (session.worker === worker) return session
     }
     return null
   }
 
-  state.scene.renderer.domElement.addEventListener('mousedown', (event) => {
-    mouseDownPos = { x: event.clientX, y: event.clientY }
-  })
-
-  // Left-click handler
-  state.scene.renderer.domElement.addEventListener('mouseup', (event) => {
-    if (!state.scene || !mouseDownPos) return
-
-    // Check if this was a drag (mouse moved too much)
-    const dx = event.clientX - mouseDownPos.x
-    const dy = event.clientY - mouseDownPos.y
-    const distance = Math.sqrt(dx * dx + dy * dy)
-    mouseDownPos = null
-
-    if (distance > CLICK_THRESHOLD) {
-      // This was a drag/pan, not a click - ignore
-      return
-    }
-
-    raycastFromMouse(event)
-
-    // Clicking anywhere in a zone (or on its Claude) focuses it
-    const clickedZone = findClickedZone()
-    if (clickedZone) {
-      state.userChangedCamera = true
-      focusSession(clickedZone)
-    }
-  })
-
-  // Right-click on a zone: dismiss it (it comes back with the session's next event)
-  state.scene.renderer.domElement.addEventListener('contextmenu', (event) => {
-    if (!state.scene) return
-    event.preventDefault()  // Prevent browser context menu
-
-    raycastFromMouse(event)
-    const sessionId = findClickedZone()
-    const session = sessionId ? state.sessions.get(sessionId) : undefined
-
-    if (sessionId && session) {
-      contextMenu?.show(
-        event.clientX,
-        event.clientY,
-        [{ key: 'D', label: `Dismiss "${session.name}"`, action: 'delete', danger: true }],
-        { zoneId: sessionId }
-      )
-    }
+  canvas.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+    const session = sessionAt(event)
+    if (!session) return
+    contextMenu?.show(
+      event.clientX,
+      event.clientY,
+      [{ key: 'D', label: `Dismiss "${session.name}"`, action: 'delete', danger: true }],
+      { zoneId: session.id }
+    )
   })
 }
 
@@ -367,8 +236,8 @@ function init() {
     return
   }
 
-  // Create scene (zones and Claudes created dynamically per session)
-  state.scene = new WorkshopScene(container)
+  // The office (people come in as sessions show up)
+  state.scene = new OfficeScene(container)
 
   // Start rendering
   state.scene.start()
@@ -404,21 +273,16 @@ function init() {
 
   state.client.onEvent(handleEvent)
   state.client.onHistory((events) => {
-    for (const event of events) {
-      handleEvent(event)
+    state.replaying = true
+    try {
+      for (const event of events) handleEvent(event)
+    } finally {
+      state.replaying = false
     }
   })
 
   state.client.connect()
 
-  setupKeyboardShortcuts({
-    getScene: () => state.scene,
-    getFocusedSessionId: () => state.focusedSessionId,
-    onFocusSession: focusSession,
-    onSetUserChangedCamera: (value) => { state.userChangedCamera = value },
-  })
-
-  setupContextMenu()
   setupMouseHandling()
 
   setupNotConnectedOverlay()
@@ -434,10 +298,6 @@ function init() {
 
 function cleanup() {
   state.client?.disconnect()
-  // Dispose all sessions
-  for (const session of state.sessions.values()) {
-    session.claude.dispose()
-  }
   state.sessions.clear()
   state.scene?.dispose()
 }

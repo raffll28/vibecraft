@@ -1,7 +1,7 @@
 //! Hook input → vibecraft event, with only what the frontend uses: the
-//! session, the tool and a summary of its input, success, and the
-//! notification type. Prompts, responses, tool output and file contents are
-//! never recorded.
+//! session, the Claude Code account, the tool and a summary of its input,
+//! success, and the notification type. Prompts, responses, tool output and
+//! file contents are never recorded.
 
 use serde_json::{Map, Value, json};
 
@@ -85,9 +85,26 @@ fn event_type(hook_event_name: Option<&Value>) -> Option<&'static str> {
     })
 }
 
+/// Longest account name kept
+const MAX_ACCOUNT_CHARS: usize = 40;
+
+/// The Claude Code account a session runs under, from its config directory
+/// (`CLAUDE_CONFIG_DIR`, which Claude Code passes on to its hooks):
+/// `~/.claude-work` → `work`, `/x/my-config` → `my-config`. None for the
+/// default `~/.claude` (variable unset or empty).
+pub fn account_from_config_dir(config_dir: Option<&str>) -> Option<String> {
+    let dir = config_dir?.trim_end_matches('/');
+    let name = dir.rsplit('/').next().filter(|n| !n.is_empty())?;
+    let name = name.strip_prefix(".claude-").unwrap_or(name);
+    if name == ".claude" || name.is_empty() {
+        return None;
+    }
+    Some(truncate(name, MAX_ACCOUNT_CHARS))
+}
+
 /// Build the event, or None for input that isn't an object or for a hook
-/// event vibecraft doesn't use
-pub fn build(hook: &Value, now_us: u128) -> Option<Value> {
+/// event vibecraft doesn't use. `account` is from `account_from_config_dir`.
+pub fn build(hook: &Value, now_us: u128, account: Option<&str>) -> Option<Value> {
     let h = hook.as_object()?;
     let get = |key: &str| h.get(key);
 
@@ -103,6 +120,9 @@ pub fn build(hook: &Value, now_us: u128) -> Option<Value> {
     event.insert("type".into(), json!(event_type));
     event.insert("sessionId".into(), json!(session_id));
     event.insert("cwd".into(), json!(str_or(get("cwd"), "")));
+    if let Some(account) = account {
+        event.insert("account".into(), json!(account));
+    }
 
     match event_type {
         "pre_tool_use" | "post_tool_use" => {
@@ -160,9 +180,23 @@ mod tests {
 
     #[test]
     fn rejects_non_object_and_unknown_input() {
-        assert!(build(&json!(5), 0).is_none());
-        assert!(build(&json!("x"), 0).is_none());
-        assert!(build(&Value::Null, 0).is_none());
-        assert!(build(&json!({ "hook_event_name": "SomethingNew" }), 0).is_none());
+        assert!(build(&json!(5), 0, None).is_none());
+        assert!(build(&json!("x"), 0, None).is_none());
+        assert!(build(&Value::Null, 0, None).is_none());
+        assert!(build(&json!({ "hook_event_name": "SomethingNew" }), 0, None).is_none());
+    }
+
+    #[test]
+    fn account_is_the_config_dir_name() {
+        let account = |dir| account_from_config_dir(dir);
+        assert_eq!(account(Some("/home/u/.claude-work")).as_deref(), Some("work"));
+        assert_eq!(account(Some("/home/u/.claude-pessoal/")).as_deref(), Some("pessoal"));
+        assert_eq!(account(Some("/opt/team-config")).as_deref(), Some("team-config"));
+        assert_eq!(account(Some("/home/u/.claude")), None);
+        assert_eq!(account(Some("")), None);
+        assert_eq!(account(Some("/")), None);
+        assert_eq!(account(None), None);
+        let long = format!("/x/{}", "a".repeat(60));
+        assert_eq!(account(Some(&long)).unwrap().chars().count(), MAX_ACCOUNT_CHARS + 1);
     }
 }

@@ -5,9 +5,11 @@ Notes for AI assistants working on this codebase.
 ## Project Purpose
 
 Vibecraft is a 3D status monitor for the Claude Code sessions a user runs in
-their terminals. Each session gets a hexagonal zone (named after its working
-directory) where a robot walks to a workstation for each tool Claude uses, and
-a traffic light shows whether the session is free, busy, or needs the user.
+their terminals, drawn as a small office. Each session is a person (named
+after its working directory) who comes in through the door and gets a desk:
+they type there while Claude works, relax in the lounge when it's free, and
+wave with a red "!" when it needs the user. A traffic light on their name tag
+and monitor shows the same: free, busy, or needs the user.
 
 It only watches. Sessions are never created or driven from the browser.
 
@@ -22,12 +24,13 @@ Claude Code → vibecraft-hook (Rust) → ~/.vibecraft/data/events.jsonl
 1. **Claude Code** runs `~/.vibecraft/hooks/vibecraft-hook` for every hook event
    (PreToolUse, PostToolUse, Stop, SubagentStop, SessionStart, SessionEnd,
    UserPromptSubmit, Notification, PreCompact), registered by
-   `vibecraft-server setup`.
+   `vibecraft-server setup` (in every Claude Code config dir: `$CLAUDE_CONFIG_DIR`,
+   `~/.claude`, `~/.claude-*`).
 2. **The hook** turns the hook JSON into a vibecraft event, appends it to
    `events.jsonl`, and POSTs it to the server.
 3. **The server** dedupes events (they arrive through both paths), adds tool
    durations, keeps the last 1000 in memory, and broadcasts them over WebSocket.
-4. **The browser** creates a zone per session and animates it.
+4. **The browser** brings a person into the office per session and animates them.
 
 Deno is only a development tool (type check, bundle, frontend tests). Running
 needs just the two Rust binaries and `dist/`. There is no Node.js or npm.
@@ -74,9 +77,14 @@ On connect a client gets `connected`, then `history` (events from the last
 The server ignores anything clients send.
 
 **Hook** (`vibecraft-hook/src`): `event.rs` maps hook input to events that
-carry only what the frontend uses: session, cwd, tool, a summary of the tool
-input (short fields truncated to 300 characters, line counts instead of
-contents, todo count), success, and the notification type. Prompts,
+carry only what the frontend uses: session, cwd, account, tool, a summary of
+the tool input (short fields truncated to 300 characters, line counts
+instead of contents, todo count), success, and the notification type.
+`account` is the name of the session's Claude Code config directory, from
+`CLAUDE_CONFIG_DIR` (which Claude Code passes to hooks): `~/.claude-work` →
+`work`; omitted for the default `~/.claude` (`account_from_config_dir`). The
+testkit removes `CLAUDE_CONFIG_DIR` from the hook's environment, so tests run
+inside a Claude Code session stay deterministic. Prompts,
 responses, tool output and file contents are never recorded; unknown hook
 events are skipped. `notify.rs` is a bounded synchronous POST. If the
 frontend needs another field, add it to `summarize_input()` /
@@ -84,81 +92,115 @@ frontend needs another field, add it to `summarize_input()` /
 
 ## Frontend
 
-### Zone status (traffic light)
+### Session status (traffic light)
 
-`src/events/zoneStatus.ts` is the single rule for a zone's status, with unit
-tests in `tests/unit/zoneStatus.test.ts`:
+`src/events/zoneStatus.ts` is the single rule for a session's status, with
+unit tests in `tests/unit/zoneStatus.test.ts`:
 
-| Status | Light | Events |
-|---|---|---|
-| `idle` | green | `stop`, `session_start`, notification `idle_prompt` |
-| `working` | yellow | prompt, tool use, `subagent_stop`, `pre_compact` |
-| `attention` | red | notification `permission_prompt`/`elicitation_dialog`, `AskUserQuestion` tool |
+| Status | Light | Events | Person |
+|---|---|---|---|
+| `idle` | green | `stop`, `session_start`, notification `idle_prompt` | goes to the lounge after `LOUNGE_DELAY_MS` |
+| `working` | yellow | prompt, tool use, `subagent_stop`, `pre_compact` | at the desk, thinking or typing |
+| `attention` | red | notification `permission_prompt`/`elicitation_dialog`, `AskUserQuestion` tool | at the desk, waving, red `!` bubble |
 
-`events/handlers/zoneHandlers.ts` applies it; red zones also pulse
-(`setZoneAttention`). `WorkshopScene.setZoneStatus()` colors the floor and
-ring and redraws the label's status light (`STATUS_LIGHT`).
+`events/handlers/zoneHandlers.ts` applies it through
+`OfficeSession.setStatus()`, which moves the person and redraws their name
+tag and monitor (`STATUS_LIGHT`).
 
-### Sessions and zones (`src/main.ts`)
+### Sessions (`src/main.ts`, `entities/OfficeSession.ts`)
 
-- `getOrCreateSession()` creates a zone on a session's first recent event
-  (older than `DEFAULTS.SESSION_MAX_AGE_MS` is ignored), labeled by
-  `zoneNameFor()`: the directory name, or `name (2)`, `name (3)`... while
-  other live sessions use it.
-- `session_end` (or right-click → Dismiss) removes the zone; a dismissed
-  session comes back with its next event.
-- With 2+ zones the camera switches to overview once, unless the user moved it.
+- `getOrCreateSession()` creates an `OfficeSession` on a session's first
+  recent event (older than `DEFAULTS.SESSION_MAX_AGE_MS` is ignored), named
+  by `sessionNameFor()`: the directory name, or `name (2)`, `name (3)`...
+  while other live sessions use it. Shirt color by the event's `account`
+  (`entities/accounts.ts`): `work` blue, `pessoal` green, others take
+  `OTHER_COLORS` in turn; a session first seen without an account (events
+  from before the hook reported it) is recolored by the first event that has
+  one (`recolor()`). It claims a desk for the session's
+  lifetime (`OfficeScene.claimDesk`); with all 12 taken, the person stays
+  where they are.
+- The history sent on connect is replayed with `EventContext.instant`:
+  people are placed without walking, and notifications/reactions are skipped.
+- `session_end` (or right-click → Dismiss) makes the person (and subagents)
+  walk out the door (`leave()`); a dismissed session comes back with its next
+  event.
+- Subagents (`Task`/`Agent` tool, by `toolUseId`): smaller people in the
+  session's color who take a free desk (or a lounge spot) until the tool's
+  `post_tool_use`.
+- `Walker.go()` only starts routes from places: a new destination chosen
+  mid-walk is taken once the current walk ends.
 
 ### EventBus
 
-Events are dispatched to focused handler modules:
+Events are dispatched to focused handler modules (registered in this order):
 
 ```
 handleEvent(event) → eventBus.emit(type, event, context)
-  ├─ characterHandlers.ts    → robot movement and states
-  ├─ animationHandlers.ts    → reactions (victory dance on git commit, head shake on errors)
-  ├─ notificationHandlers.ts → floating text above zones, station panels
-  ├─ subagentHandlers.ts     → mini-robots at the portal for Task
-  └─ zoneHandlers.ts         → status light
+  ├─ zoneHandlers.ts         → status: desk / lounge / waving
+  ├─ characterHandlers.ts    → thinking or typing, and the monitor's text
+  ├─ subagentHandlers.ts     → subagents in and out
+  ├─ notificationHandlers.ts → floating text above the person
+  └─ animationHandlers.ts    → reactions (jump on commit/tests passing, head shake on failures)
 ```
 
-`EventContext` gives handlers `scene` and `session` (claude, subagents, zone,
-stats). To add a handler, create `src/events/handlers/myHandlers.ts` with a
-`registerMyHandlers()` that calls `eventBus.on(type, (event, ctx) => ...)`,
-and call it from `handlers/index.ts`. New event types go in `EventTypeMap`
-(`EventBus.ts`).
+`EventContext` gives handlers `scene` (`OfficeScene`), `session`
+(`OfficeSession`) and `instant`. To add a handler, create
+`src/events/handlers/myHandlers.ts` with a `registerMyHandlers()` that calls
+`eventBus.on(type, (event, ctx) => ...)`, and call it from
+`handlers/index.ts`. New event types go in `EventTypeMap` (`EventBus.ts`).
 
-### Stations
+### Office layout (`src/scene/office/layout.ts`)
 
-`getStationForTool()` (`shared/types.ts`, `TOOL_STATION_MAP`) maps tools to
-stations: Read → bookshelf, Write → desk, Edit → workbench, Bash → terminal,
-Grep/Glob → scanner, WebFetch/WebSearch → antenna, Task → portal,
-TodoWrite → taskboard. Tools mapped to `center` (MCP tools) don't move the
-robot. To add a station: its position in `createZoneStations()`
-(`WorkshopScene.ts`), its details in `src/scene/stations/`, `StationType`,
-and the map.
+Pure data and math, unit tested in `tests/unit/layout.test.ts`. The room is
+24×18 m (x right, z towards the camera); back wall with the door at
+z = -9, left wall at x = -12, front and right open. Two desk pods of 2×3
+(`DESKS`), lounge spots (`LOUNGE_SPOTS`: sofa, armchair, beanbags, coffee
+machine), and `DOOR_PATH`. Every place has a `path` from the hub (0, 0) along
+walkways that furniture keeps clear of (spine x = 0, lanes z = -6.4 / 0 /
+6.4, lounge lanes); `route(fromPath, toPath)` joins two of them, drops the
+shared part and straightens collinear points. Moving furniture means
+checking the walkways still clear it.
 
-### Characters and animations
+### Characters (`entities/Worker.ts`)
 
-- `entities/ClaudeMon.ts`: the robot. States `idle`, `walking`, `working`,
-  `thinking`; `moveToPosition(position, station)` walks it there frame by
-  frame (stations belong to zones: use `zone.stations`). Don't set `idle`
-  while walking, or the robot stops mid-path (check `state !== 'walking'`).
-- `entities/Claude.ts`: the simpler character, used for subagents
-  (`SubagentManager`, one per session, 60% scale, fanned out around its
-  zone's portal).
-- `entities/animations/`: `IdleBehaviors.ts` (random idle animations) and
-  `WorkingBehaviors.ts` (per-station loops). Each behavior has `update(parts,
-  progress, delta)` and must `reset(parts)` everything it moved.
+A stylized person: head and torso in one merged mesh, a mesh per limb, one
+shared vertex-colored material, a blob shadow, a name tag and a `!` bubble
+(sprites with `sizeAttenuation: false`, constant size on screen). Drawn at
+`BASE_SCALE` (oversized next to furniture, so they read from afar); seat
+heights are in world units. `walk(points, arrival)`, `place()`,
+`setActivity('idle' | 'thinking' | 'typing' | 'attention')`,
+`react('celebrate' | 'shake')`, `vanish()`. Poses ease towards their targets
+every frame.
 
-### Scene
+### Scene (`scene/OfficeScene.ts`, `scene/office/`)
 
-- `WorkshopScene.ts`: hex world grid, zones in a honeycomb spiral
-  (`HexGrid`), cameras (focused, overview, follow-active). Performance
-  choices: `BasicShadowMap`, 512px shadow map, one hemisphere light, no
-  antialiasing, 30 fps when idle.
-- `ZoneNotifications.ts`: floating text per zone (`showForTool()`).
-- `StationPanels.ts`: last 3 tools per station (`P`).
+- `room.ts` builds the room with `Builder.ts`, which merges every static part
+  per finish (`matte`, `satin`, `metal`, `fabric`, `glow`, `glass`) into one
+  mesh with vertex colors: the whole room is a handful of draw calls. Only
+  the door leaf and the 12 monitor screens (canvas textures, redrawn only
+  when their content changes: `setScreen`) are separate.
+- `textures.ts`: canvas textures (wood floor, screens, name tags, sign, blob
+  shadow). No image files.
+- Look: warm `PALETTE`, ACES tone mapping, `RoomEnvironment` prefiltered
+  once with PMREM, warm sun through the left windows plus hemisphere and a
+  cool fill.
+- Fixed on purpose, so every frame costs the same (the user's decision: no
+  camera controls, no variable frame rate):
+  - The camera never moves. `fitCamera()` frames the whole room (centered,
+    `VIEW_MARGIN` of the screen) along `VIEW_DIRECTION`, again only on resize.
+    There are no orbit/zoom/focus/follow controls; the only mouse action is
+    right-click → Dismiss.
+  - A steady 60 fps on any display: `FramePacer` (`scene/framePacer.ts`, unit
+    tested in `tests/unit/framePacer.test.ts`) skips early refreshes on
+    120/144 Hz displays and advances the simulation in fixed 1/60 s steps
+    (`step()`), so animations run at the same speed everywhere.
+- Performance: the sun's shadow map is rendered ONCE
+  (`shadowMap.autoUpdate = false`): furniture never moves and people use blob
+  shadows. Re-render it (`shadowMap.needsUpdate = true`) if static furniture
+  ever changes. No antialiasing, pixel ratio ≤ 1.5. About 33 draw calls with
+  one session, ~8 more per person.
+- `ZoneNotifications.ts`: floating text per session (`showForTool()`); it
+  keeps the registered position vector, so it follows the person.
 
 ## Commands
 

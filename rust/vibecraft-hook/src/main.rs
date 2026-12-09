@@ -33,7 +33,9 @@ fn main() {
         .map(|d| d.as_micros())
         .unwrap_or(0);
 
-    let Some(event) = event::build(&hook, now_us) else {
+    let config_dir = env::var("CLAUDE_CONFIG_DIR").ok();
+    let account = event::account_from_config_dir(config_dir.as_deref());
+    let Some(event) = event::build(&hook, now_us, account.as_deref()) else {
         return;
     };
     let Ok(mut line) = serde_json::to_string(&event) else {

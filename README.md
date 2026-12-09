@@ -1,22 +1,28 @@
 # Vibecraft
 
-![Vibecraft monitoring three Claude Code sessions](public/monitor.png)
+![The Vibecraft office: a Claude Code session at its desk](public/monitor.png)
 
 A 3D status monitor for the Claude Code sessions running in your terminals.
 
-Each session gets a hexagonal zone named after its directory, with a robot
-that walks to a workstation for every tool Claude uses (bookshelf for Read,
-terminal for Bash, desk for Write...). A light next to the name tells you at a
-glance what each session needs:
+It's a small office: each session is a person, named after its directory, who
+comes in through the door and gets a desk of their own. A light on their name
+tag (and their monitor) tells you at a glance what each session needs:
 
-| Light | Meaning | When |
+| Light | Meaning | Where they are |
 |---|---|---|
-| 🟢 Green | Free | Claude finished, or is waiting for your next prompt |
-| 🟡 Yellow | Busy | Processing a prompt or running tools |
-| 🔴 Red | Needs you | A permission prompt, a dialog, or a question from Claude (pulses until answered) |
+| 🟢 Green | Free: Claude finished, or is waiting for your next prompt | Relaxing in the lounge |
+| 🟡 Yellow | Busy: processing a prompt or running tools | At their desk, typing; the monitor shows the tool and file |
+| 🔴 Red | Needs you: a permission prompt, a dialog, or a question from Claude | At their desk, waving, with a red `!` above them |
 
-Several sessions in the same directory are told apart as `name`, `name (2)`,
-`name (3)`... Zones disappear when their session ends.
+Shirts tell Claude Code accounts apart: if you run accounts with their own
+config directories (`alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work
+claude'`), `work` sessions wear blue and `pessoal` sessions green
+(`src/entities/accounts.ts`); other accounts get other colors.
+
+Subagents are smaller colleagues who come in, work at a free desk while their
+task runs, and leave. A commit or passing tests earn a little jump, a failure
+a head shake. Several sessions in the same directory are told apart as `name`,
+`name (2)`, `name (3)`... People walk out when their session ends.
 
 Everything stays on your machine: a Claude Code hook records events, a local
 server streams them to the page, and nothing is sent anywhere else. Events
@@ -33,12 +39,17 @@ never your prompts, Claude's replies, tool output or file contents.
 
 ```bash
 deno task build                                 # frontend (dist/) + Rust binaries
-rust/target/release/vibecraft-server setup      # install the hook into ~/.claude/settings.json
+rust/target/release/vibecraft-server setup      # install the hook into every Claude Code config
 ./vibecraft.sh                                  # start the server and open the monitor
 ```
 
 Use Claude Code in your terminals as usual. Sessions already running pick up
 the hook after a restart.
+
+Several Claude Code accounts are supported: `setup` registers the hook in
+`$CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude-*` config directory
+(for example `alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'`).
+Run it again after creating a new one.
 
 `vibecraft-server uninstall` removes the hook (your data in `~/.vibecraft/data` is kept).
 
@@ -58,16 +69,11 @@ minutes when the server is back.
 
 To run it in the foreground instead: `rust/target/release/vibecraft-server`.
 
-## Keyboard
+## Using it
 
-| Key | Action |
-|---|---|
-| `1`-`9` | Focus a zone |
-| `0` / `` ` `` | Overview of all zones |
-| `F` | Follow the active session |
-| `P` | Station panels (last tools per workstation) |
-
-Click a zone to focus it, right-click it to dismiss it.
+The view is fixed: the whole office, framed to fit the window, at a steady
+60 fps. Right-click a person to
+dismiss their session; it comes back with its next event.
 
 ## Configuration
 

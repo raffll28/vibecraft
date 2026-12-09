@@ -167,6 +167,8 @@ pub fn run_hook(
         .env("HOME", &env.home)
         .env("VIBECRAFT_EVENTS_FILE", events_file)
         .env("VIBECRAFT_ENABLE_WS_NOTIFY", "false")
+        // Tests may run inside a Claude Code session: don't inherit its account
+        .env_remove("CLAUDE_CONFIG_DIR")
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

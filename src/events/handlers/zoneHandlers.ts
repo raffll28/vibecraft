@@ -1,8 +1,9 @@
 /**
- * Zone Status Event Handlers
+ * Status Event Handlers
  *
- * Keeps each zone's traffic light (see zoneStatus.ts) in sync with its
- * session's events. Red zones also pulse until the user acts.
+ * Keeps each session's traffic light (see zoneStatus.ts) in sync with its
+ * events. The session moves its person accordingly: desk while busy, lounge
+ * while free, desk and waving while it needs the user.
  */
 
 import { eventBus, type EventType } from '../EventBus.ts'
@@ -20,22 +21,11 @@ const STATUS_EVENTS: EventType[] = [
   'notification',
 ]
 
-/**
- * Register zone status event handlers
- */
 export function registerZoneHandlers(): void {
   for (const type of STATUS_EVENTS) {
     eventBus.on(type, (event: ClaudeEvent, ctx) => {
-      if (!ctx.session || !ctx.scene) return
       const status = zoneStatusForEvent(event)
-      if (!status) return
-
-      ctx.scene.setZoneStatus(event.sessionId, status)
-      if (status === 'attention') {
-        ctx.scene.setZoneAttention(event.sessionId, 'question')
-      } else {
-        ctx.scene.clearZoneAttention(event.sessionId)
-      }
+      if (status) ctx.session?.setStatus(status, ctx.instant)
     })
   }
 }

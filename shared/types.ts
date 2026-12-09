@@ -52,6 +52,12 @@ export interface BaseEvent {
   sessionId: string
   /** Current working directory */
   cwd: string
+  /**
+   * Claude Code account: the name of the session's config directory
+   * (CLAUDE_CONFIG_DIR ~/.claude-work → "work"). Absent for the default
+   * ~/.claude.
+   */
+  account?: string
 }
 
 // ============================================================================
@@ -161,47 +167,3 @@ export type ServerMessage =
   | { type: 'event'; payload: ClaudeEvent }
   | { type: 'history'; payload: ClaudeEvent[] }
   | { type: 'connected'; payload: { sessionId: string } }
-
-// ============================================================================
-// Visualization State
-// ============================================================================
-
-/** Represents Claude's current activity state */
-export type ClaudeState =
-  | 'idle'           // Waiting for user input
-  | 'thinking'       // Processing (between tools)
-  | 'working'        // Using a tool
-  | 'finished'       // Completed response
-
-/** Station/location in the 3D workshop */
-export type StationType =
-  | 'center'         // Default idle position
-  | 'bookshelf'      // Read
-  | 'desk'           // Write
-  | 'workbench'      // Edit
-  | 'terminal'       // Bash
-  | 'scanner'        // Grep/Glob
-  | 'antenna'        // WebFetch/WebSearch
-  | 'portal'         // Task (spawning subagents)
-  | 'taskboard'      // TodoWrite
-
-/** Map tools to stations */
-export const TOOL_STATION_MAP: Record<ToolName, StationType> = {
-  Read: 'bookshelf',
-  Write: 'desk',
-  Edit: 'workbench',
-  Bash: 'terminal',
-  Grep: 'scanner',
-  Glob: 'scanner',
-  WebFetch: 'antenna',
-  WebSearch: 'antenna',
-  Task: 'portal',
-  TodoWrite: 'taskboard',
-  AskUserQuestion: 'center',
-  NotebookEdit: 'desk',
-}
-
-/** Get station for a tool (handles unknown/MCP tools) */
-export function getStationForTool(tool: string): StationType {
-  return TOOL_STATION_MAP[tool as ToolName] ?? 'center'
-}

@@ -8,7 +8,7 @@
  * ```typescript
  * // Subscribe to events
  * eventBus.on('pre_tool_use', (event, context) => {
- *   context.session?.claude.setState('working')
+ *   context.session?.setWork('typing', event.tool)
  * })
  *
  * // Emit events (from handleEvent)
@@ -23,7 +23,8 @@ import type {
   StopEvent,
   UserPromptSubmitEvent,
 } from '../../shared/types.ts'
-import type { WorkshopScene } from '../scene/WorkshopScene.ts'
+import type { OfficeScene } from '../scene/OfficeScene.ts'
+import type { OfficeSession } from '../entities/OfficeSession.ts'
 
 // ============================================================================
 // Types
@@ -31,28 +32,15 @@ import type { WorkshopScene } from '../scene/WorkshopScene.ts'
 
 /** Context passed to all event handlers */
 export interface EventContext {
-  /** The workshop scene */
-  scene: WorkshopScene | null
-  /** Session state for the event's session */
-  session: SessionContext | null
-}
-
-/**
- * Per-session context
- * Uses loose typing to avoid import cycles and complex type matching.
- * Handlers should cast to specific types if needed.
- */
-export interface SessionContext {
-  /** Session ID */
-  id: string
-  /** Session color */
-  color: number
-  /** Claude character instance */
-  claude: any
-  /** Subagent manager */
-  subagents: any
-  /** Zone data */
-  zone: any
+  /** The office scene */
+  scene: OfficeScene | null
+  /** The event's session in the office (null when it has none) */
+  session: OfficeSession | null
+  /**
+   * Replaying history on connect: put people where they belong without
+   * walking, and skip one-off effects (notifications, reactions)
+   */
+  instant: boolean
 }
 
 /** Event type to event data mapping */
