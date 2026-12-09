@@ -13,6 +13,9 @@ and monitor shows the same: free, busy, or needs the user.
 
 It only watches. Sessions are never created or driven from the browser.
 
+Upstairs (the arrows bottom-left) is the server floor: a rack per TCP port
+open on the computer, from `GET /ports`.
+
 ## Architecture
 
 ```
@@ -63,10 +66,18 @@ framing) and inotify (direct libc FFI) are hand-written in
   localhost/127.0.0.1: DNS rebinding), the WebSocket client lifecycle, and
   `stop()` after `POST /shutdown` (close code 4000 to every page, then exit).
 - `routes.rs`: `POST /event`, `GET /health`, `POST /shutdown` (the page's
-  power button), static files from `dist/`. Requests carrying a non-localhost
+  power button), `GET /ports`, static files from `dist/`. Requests carrying a non-localhost
   `Origin` get 403 (CSRF; the hook sends no Origin). No CORS: the only browser
   client is the page this server serves, and the WebSocket only accepts
   localhost origins (`validation::is_origin_allowed`).
+- `ports.rs`: `GET /ports` → `{ports: [{port, addresses, exposed, pid,
+  process, active, lastSeen?}]}`: LISTEN sockets of /proc/net/tcp{,6},
+  merged per port, the process found through /proc/<pid>/fd socket links
+  (null for other users' processes). `exposed` = bound to anything but
+  loopback. Ports seen open are remembered (`remember()`, kept in
+  `data/ports.json` next to the events file, written only on changes): a
+  closed one is listed with `active: false` (the gray "disabled" status).
+  Ephemeral-range ports aren't remembered; 7 days off and it's forgotten.
 - `state.rs`: config from env vars, shared state behind a mutex, broadcast.
   Each WebSocket client has a writer thread fed by a bounded queue
   (`CLIENT_QUEUE_FRAMES`); a client that falls behind is disconnected.
@@ -186,8 +197,9 @@ every frame.
   cool fill.
 - Fixed on purpose, so every frame costs the same (the user's decision: no
   camera controls, no variable frame rate):
-  - The camera never moves. `fitCamera()` frames the whole room (centered,
-    `VIEW_MARGIN` of the screen) along `VIEW_DIRECTION`, again only on resize.
+  - The camera never moves. `fitCamera()` frames the current floor's room
+    (centered, `VIEW_MARGIN` of the screen) along `VIEW_DIRECTION`
+    (`scene/view.ts`), again only on resize or a floor change.
     There are no orbit/zoom/focus/follow controls; the only mouse action is
     right-click → Dismiss.
   - A steady 60 fps on any display: `FramePacer` (`scene/framePacer.ts`, unit
@@ -201,6 +213,20 @@ every frame.
   one session, ~8 more per person.
 - `ZoneNotifications.ts`: floating text per session (`showForTool()`); it
   keeps the registered position vector, so it follows the person.
+- Floors (`FLOORS`, `setFloor()`): the office group (room, people, their
+  notifications) and `servers/ServerFloor.ts`, the same place and camera,
+  only one visible; switching re-renders the shadow map once, behind a
+  180 ms fade (`setupFloors()` in `main.ts`, which polls `/ports` every 5 s
+  only while the server floor is shown). People keep living downstairs.
+- Server floor: smaller room (`SERVER_ROOM`) so it frames closer; 18 racks
+  (6 per row, spaced wide for big screens on tall stands), filled front row
+  first, ports in use before the ones that are off (`rackOrder`). Status
+  per screen (`portStatus`): green local, orange exposed, gray off. The wall
+  panel is at the right end of the back wall, clear of the screens. Their screens face the camera exactly (lookAt of
+  `VIEW_DIRECTION`, top edge level) and are ONE mesh over ONE canvas atlas,
+  redrawn only when the ports change; LEDs are one InstancedMesh blinking
+  only on that floor. Labels and `/ports` validation: `servers/ports.ts`
+  (`tests/unit/ports.test.ts`).
 
 ## Commands
 

@@ -1,7 +1,10 @@
 /**
  * OfficeScene: the 3D office. Owns the renderer, lights, the fixed camera,
- * the room, who sits where (desks and lounge spots), the door and the render
- * loop.
+ * the floors (the office with its people, the server floor above it), who
+ * sits where (desks and lounge spots), the door and the render loop.
+ *
+ * Floors share the same place and camera: only the current one is visible,
+ * and switching re-renders the (otherwise static) shadow map once.
  *
  * Fixed on purpose, so every frame costs the same:
  * - the camera never moves: one view framing the whole room (refit only when
@@ -21,25 +24,30 @@ import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { ZoneNotifications } from './ZoneNotifications.ts'
 import { FramePacer } from './framePacer.ts'
+import { SERVER_ROOM, ServerFloor } from './servers/ServerFloor.ts'
+import { FOV, roomCorners, VIEW_DIRECTION } from './view.ts'
 import { buildRoom, PALETTE, setScreen, type Room } from './office/room.ts'
 import { DESKS, DOOR, LOUNGE_SPOTS, ROOM, type DeskSpot, type LoungeSpot } from './office/layout.ts'
 import type { ScreenContent } from './office/textures.ts'
 import type { Worker } from '../entities/Worker.ts'
 
-/** The fixed view: from the front-right, looking down at the room */
+/** Where the fixed view starts looking (refined by fitCamera) */
 const VIEW_TARGET = new THREE.Vector3(0.3, 0.8, 0.8)
-const VIEW_DIRECTION = new THREE.Vector3(18, 21, 23).normalize()
-const FOV = 35
 /** Fraction of the screen the room may fill (leaves room for the HUD) */
 const VIEW_MARGIN = 0.9
 
 /** Frame rate and simulation steps per second (fixed) */
 const FPS = 60
 
-/** Corners of the room (floor and wall tops) that the view must show */
-const ROOM_CORNERS: THREE.Vector3[] = [-1, 1].flatMap(sx =>
-  [-1, 1].flatMap(sz =>
-    [0, ROOM.wallHeight].map(y => new THREE.Vector3(sx * ROOM.width / 2, y, sz * ROOM.depth / 2))))
+/** Per floor, the corners of its room that the view must show */
+const FLOOR_CORNERS: THREE.Vector3[][] = [
+  roomCorners(ROOM.width, ROOM.depth, ROOM.wallHeight),
+  roomCorners(SERVER_ROOM.width, SERVER_ROOM.depth, SERVER_ROOM.wallHeight),
+]
+
+/** Floors, bottom to top */
+export const FLOORS = ['Office', 'Servers'] as const
+export type FloorIndex = 0 | 1
 
 export class OfficeScene {
   readonly scene = new THREE.Scene()
@@ -48,6 +56,10 @@ export class OfficeScene {
   readonly notifications: ZoneNotifications
 
   private room: Room
+  /** The office floor: the room, its people and their notifications */
+  private office = new THREE.Group()
+  readonly servers = new ServerFloor()
+  floor: FloorIndex = 0
   private container: HTMLElement
   private workers = new Set<Worker>()
   private deskOwners: Array<string | null> = DESKS.map(() => null)
@@ -86,16 +98,19 @@ export class OfficeScene {
     this.fitCamera()
     this.setupLights()
     this.room = buildRoom()
-    this.scene.add(this.room.group)
+    this.office.add(this.room.group)
+    this.scene.add(this.office)
+    this.servers.group.visible = false
+    this.scene.add(this.servers.group)
     this.renderer.shadowMap.needsUpdate = true
 
-    this.notifications = new ZoneNotifications(this.scene)
+    this.notifications = new ZoneNotifications(this.office)
     window.addEventListener('resize', this.handleResize)
   }
 
   /**
-   * Place the fixed camera as close as it can be while the whole room fits
-   * the screen, centered: binary search on the distance along
+   * Place the fixed camera as close as it can be while the current floor's
+   * room fits the screen, centered: binary search on the distance along
    * VIEW_DIRECTION, then slide the view so the room's on-screen box is
    * centered, twice (the second pass corrects the first's perspective error)
    */
@@ -111,7 +126,7 @@ export class OfficeScene {
     /** The room's box on screen, in normalized device coordinates */
     const bounds = () => {
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-      for (const c of ROOM_CORNERS) {
+      for (const c of FLOOR_CORNERS[this.floor]) {
         p.copy(c).project(cam)
         minX = Math.min(minX, p.x)
         maxX = Math.max(maxX, p.x)
@@ -181,7 +196,19 @@ export class OfficeScene {
 
   addWorker(worker: Worker): void {
     this.workers.add(worker)
-    this.scene.add(worker.root)
+    this.office.add(worker.root)
+  }
+
+  /** Show another floor (people keep living on theirs) */
+  setFloor(floor: FloorIndex): void {
+    if (floor === this.floor) return
+    this.floor = floor
+    this.office.visible = floor === 0
+    this.servers.group.visible = floor === 1
+    // Each floor has its own framing (its room's size)
+    this.fitCamera()
+    // The shadow map only holds what was visible when it was rendered
+    this.renderer.shadowMap.needsUpdate = true
   }
 
   removeWorker(worker: Worker): void {
@@ -253,6 +280,7 @@ export class OfficeScene {
     for (const worker of this.workers) worker.update(dt)
     this.updateDoor(dt)
     this.notifications.update(dt)
+    if (this.floor === 1) this.servers.update(dt)
   }
 
   start(): void {

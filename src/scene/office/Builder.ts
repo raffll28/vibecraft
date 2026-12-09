@@ -36,7 +36,7 @@ const unit = {
   box: new THREE.BoxGeometry(1, 1, 1),
   round: new Map<string, THREE.BufferGeometry>(),
   cylinder: new Map<string, THREE.BufferGeometry>(),
-  sphere: new THREE.SphereGeometry(1, 14, 10),
+  sphere: new THREE.SphereGeometry(1, 20, 14),
 }
 
 function roundBox(w: number, h: number, d: number, r: number): THREE.BufferGeometry {
@@ -44,7 +44,7 @@ function roundBox(w: number, h: number, d: number, r: number): THREE.BufferGeome
   const key = `${w.toFixed(3)}:${h.toFixed(3)}:${d.toFixed(3)}:${r.toFixed(3)}`
   let g = unit.round.get(key)
   if (!g) {
-    g = new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2, h / 2, d / 2))
+    g = new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2, h / 2, d / 2))
     unit.round.set(key, g)
   }
   return g
@@ -124,7 +124,7 @@ export class Builder {
 
   /** Vertical cylinder (radius r, height h) centered at (x, y, z); `top` is the top radius ratio */
   cyl(finish: Finish, color: number, r: number, h: number, x: number, y: number, z: number, opts: { top?: number; segments?: number; cast?: boolean; rot?: [number, number, number] } = {}): this {
-    return this.add(finish, color, cylinder(opts.top ?? 1, opts.segments ?? 12), [x, y, z], [r, h, r], opts.rot, opts.cast)
+    return this.add(finish, color, cylinder(opts.top ?? 1, opts.segments ?? 18), [x, y, z], [r, h, r], opts.rot, opts.cast)
   }
 
   /** Ellipsoid with radii (rx, ry, rz) */

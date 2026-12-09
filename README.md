@@ -75,6 +75,17 @@ The view is fixed: the whole office, framed to fit the window, at a steady
 60 fps. Right-click a person to
 dismiss their session; it comes back with its next event.
 
+The arrows in the bottom-left corner go up to the **server floor**: a rack
+for each TCP port open (listening) on your computer, its screen showing the
+port, the program and where it listens: green when only this computer can
+reach it, orange when it's open to the network, gray when it's configured
+but off right now (it was open before and stopped; the screen says since
+when). A wall panel counts them. The list comes from Linux's `/proc`
+(`GET /ports`), every 5 seconds while you're on that floor; the ports seen
+open are remembered in `~/.vibecraft/data/ports.json` (random temporary
+ports aren't, and one off for 7 days is forgotten). Programs of other users (root services) show the
+usual service name for their port instead of the program.
+
 ## Configuration
 
 Environment variables of `vibecraft-server`, all optional:
@@ -97,6 +108,8 @@ The monitor is only for your own machine:
 - Requests that a browser marks as coming from another site (`Origin`) are
   refused, so a page you visit can't post fake events or turn the server off.
   The WebSocket only accepts the page the server itself serves.
+- `GET /ports` (the server floor) lists the ports open on your computer and
+  their programs' names; the checks above keep it to the page itself.
 
 ## Development
 

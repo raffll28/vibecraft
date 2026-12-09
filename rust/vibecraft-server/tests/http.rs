@@ -49,6 +49,71 @@ fn no_cors_and_no_config_endpoint() {
     );
 }
 
+#[test]
+fn ports_lists_the_servers_own_port() {
+    let env = TestEnv::new();
+    let server = TestServer::start(SERVER, &env, &[]);
+    let (status, body) = server.get_json("/ports");
+    assert_eq!(status, 200);
+    let ports = body["ports"].as_array().unwrap();
+    let own = ports
+        .iter()
+        .find(|p| p["port"] == server.port)
+        .unwrap_or_else(|| panic!("port {} not in {body}", server.port));
+    // Bound to loopback only, and its process is this server (comm is cut at 15 chars)
+    assert_eq!(own["exposed"], false);
+    assert_eq!(own["process"], "vibecraft-serve");
+    assert!(own["pid"].is_u64());
+    // Sorted by port, one entry each
+    let numbers: Vec<u64> = ports.iter().map(|p| p["port"].as_u64().unwrap()).collect();
+    assert!(numbers.windows(2).all(|w| w[0] < w[1]));
+}
+
+#[test]
+fn a_port_that_closes_stays_listed_as_inactive() {
+    let env = TestEnv::new();
+    // A port below the ephemeral range (those aren't remembered)
+    let listener = (20000..30000)
+        .find_map(|p| std::net::TcpListener::bind(("127.0.0.1", p)).ok())
+        .expect("a free port");
+    let port = u64::from(listener.local_addr().unwrap().port());
+    let find = |server: &TestServer| {
+        let (_, body) = server.get_json("/ports");
+        body["ports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["port"] == port)
+            .cloned()
+    };
+
+    let server = TestServer::start(SERVER, &env, &[]);
+    let open = find(&server).expect("the open port is listed");
+    assert_eq!(open["active"], true);
+    let program = open["process"].clone();
+    assert!(program.is_string());
+
+    drop(listener);
+    let off = find(&server).expect("a closed port stays listed");
+    assert_eq!(off["active"], false);
+    assert_eq!(off["process"], program);
+    assert!(off["lastSeen"].is_u64());
+    assert!(env.events_file.with_file_name("ports.json").exists());
+
+    // Remembered across restarts
+    drop(server);
+    let server = TestServer::start(SERVER, &env, &[]);
+    assert_eq!(find(&server).expect("still listed")["active"], false);
+}
+
+#[test]
+fn ports_refuses_other_sites() {
+    let env = TestEnv::new();
+    let server = TestServer::start(SERVER, &env, &[]);
+    let res = server.request("GET", "/ports", None, &[("Origin", "http://evil.example")]);
+    assert_eq!(res.status, 403);
+}
+
 // ============================================================================
 // Browser checks: other sites can send requests to localhost too
 // ============================================================================
@@ -92,7 +157,11 @@ fn refuses_requests_from_other_sites() {
     let env = TestEnv::new();
     let server = TestServer::start(SERVER, &env, &[]);
     let event = serde_json::to_vec(&make_event(serde_json::json!({}))).unwrap();
-    for origin in ["http://evil.example", "null", "https://localhost.evil.example"] {
+    for origin in [
+        "http://evil.example",
+        "null",
+        "https://localhost.evil.example",
+    ] {
         let res = server.request(
             "POST",
             "/event",

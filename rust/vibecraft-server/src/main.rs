@@ -7,6 +7,7 @@
 
 mod http;
 mod inotify;
+mod ports;
 mod routes;
 mod setup;
 mod sha1;
@@ -214,8 +215,7 @@ fn handle_connection(stream: TcpStream, shared: &Shared, config: &Config) {
 
         let res = routes::handle(&req, shared, config);
         let stopping = res.status == 200 && req.method == "POST" && req.url == "/shutdown";
-        let keep_alive =
-            req.keep_alive && !stopping && !matches!(req.body, http::Body::TooLarge);
+        let keep_alive = req.keep_alive && !stopping && !matches!(req.body, http::Body::TooLarge);
         if res.write_to(&mut writer, keep_alive).is_err() || !keep_alive {
             let _ = writer.shutdown(Shutdown::Both);
             if stopping {

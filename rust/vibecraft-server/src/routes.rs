@@ -1,5 +1,6 @@
 //! HTTP routes: events from the hook, health, shutdown (the page's power
-//! button), and the built frontend. URLs match exactly, query strings
+//! button), the ports open on this computer (the server floor), and the built
+//! frontend. URLs match exactly, query strings
 //! included. No CORS: the only browser client is the page this server serves.
 
 use std::fs;
@@ -47,6 +48,10 @@ pub fn handle(req: &Request, shared: &Shared, config: &Config) -> Response {
         ("POST", "/event") => post_event(req, shared),
         // The connection loop exits after sending this
         ("POST", "/shutdown") => Response::json(200, &json!({ "ok": true })),
+        ("GET", "/ports") => Response::json(
+            200,
+            &crate::ports::list(&config.events_file.with_file_name("ports.json"), now_ms()),
+        ),
         ("GET", "/health") => {
             let state = lock(shared);
             Response::json(

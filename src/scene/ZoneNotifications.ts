@@ -87,7 +87,7 @@ const TOOL_STYLES: Record<string, { style: NotificationStyle; icon: string }> = 
 // ============================================================================
 
 export class ZoneNotifications {
-  private scene: THREE.Scene
+  private scene: THREE.Object3D
   private notifications: ActiveNotification[] = []
   private zonePositions: Map<string, THREE.Vector3> = new Map()
 
@@ -98,7 +98,8 @@ export class ZoneNotifications {
   private readonly FLOAT_DISTANCE = 1.5   // How far to float up
   private readonly DEFAULT_DURATION = 3   // Default seconds
 
-  constructor(scene: THREE.Scene) {
+  /** `scene`: where the notification sprites go (a scene or a group) */
+  constructor(scene: THREE.Object3D) {
     this.scene = scene
   }
 

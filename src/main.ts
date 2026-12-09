@@ -9,7 +9,8 @@
 
 import './styles/index.css'
 import * as THREE from 'three'
-import { OfficeScene } from './scene/OfficeScene.ts'
+import { FLOORS, type FloorIndex, OfficeScene } from './scene/OfficeScene.ts'
+import { parsePorts } from './scene/servers/ports.ts'
 import { OfficeSession } from './entities/OfficeSession.ts'
 import { accountColor, OTHER_COLORS } from './entities/accounts.ts'
 import { EventClient } from './events/EventClient.ts'
@@ -189,6 +190,65 @@ function updateStatus(connected: boolean, text?: string) {
 }
 
 // ============================================================================
+// Floors: the office, and the server floor with the ports open on this computer
+// ============================================================================
+
+/** How often the server floor asks for the open ports (only while shown) */
+const PORTS_POLL_MS = 5000
+const FLOOR_FADE_MS = 180
+
+function setupFloors(): void {
+  const scene = state.scene
+  if (!scene) return
+  const up = document.getElementById('floor-up') as HTMLButtonElement | null
+  const down = document.getElementById('floor-down') as HTMLButtonElement | null
+  const label = document.getElementById('floor-label')
+  const fade = document.getElementById('floor-fade')
+  let pollTimer: ReturnType<typeof setInterval> | null = null
+  let switching = false
+
+  const pollPorts = async () => {
+    if (document.hidden) return
+    try {
+      const res = await fetch('/ports', { cache: 'no-store' })
+      scene.servers.setPorts(res.ok ? parsePorts(await res.json()) : null)
+    } catch {
+      scene.servers.setPorts(null)
+    }
+  }
+
+  const show = (floor: FloorIndex) => {
+    scene.setFloor(floor)
+    if (label) label.innerHTML = `<strong>${floor + 1}F</strong><span>${FLOORS[floor]}</span>`
+    if (up) up.disabled = floor === FLOORS.length - 1
+    if (down) down.disabled = floor === 0
+    // Ask for ports only while the server floor is shown
+    if (floor === 1 && !pollTimer) {
+      pollPorts()
+      pollTimer = setInterval(pollPorts, PORTS_POLL_MS)
+    } else if (floor !== 1 && pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = null
+    }
+  }
+
+  const go = (delta: 1 | -1) => {
+    const floor = scene.floor + delta
+    if (switching || floor < 0 || floor >= FLOORS.length) return
+    switching = true
+    fade?.classList.add('visible')
+    setTimeout(() => {
+      show(floor as FloorIndex)
+      fade?.classList.remove('visible')
+      switching = false
+    }, FLOOR_FADE_MS)
+  }
+
+  up?.addEventListener('click', () => go(1))
+  down?.addEventListener('click', () => go(-1))
+}
+
+// ============================================================================
 // Power Button
 // ============================================================================
 
@@ -284,6 +344,7 @@ function init() {
   state.client.connect()
 
   setupMouseHandling()
+  setupFloors()
 
   setupNotConnectedOverlay()
   setupPowerButton()
