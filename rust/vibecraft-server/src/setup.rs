@@ -1,5 +1,7 @@
 //! `vibecraft-server setup` / `uninstall`: install the hook binary and
-//! register it in Claude Code's settings.
+//! register it in Claude Code's settings, in every Claude Code config
+//! directory (one per account: `~/.claude`, `~/.claude-work`, ... selected
+//! with `CLAUDE_CONFIG_DIR`).
 //!
 //! The settings file is rewritten with its keys in their original order
 //! (serde_json's preserve_order), after a byte-for-byte backup.
@@ -31,8 +33,56 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default())
 }
 
-fn settings_path() -> PathBuf {
-    home().join(".claude/settings.json")
+/// Does this directory look like a Claude Code config directory?
+fn is_config_dir(dir: &Path) -> bool {
+    ["settings.json", ".claude.json", "projects"]
+        .iter()
+        .any(|name| dir.join(name).exists())
+}
+
+/// Claude Code config directories: `$CLAUDE_CONFIG_DIR`, `~/.claude` and
+/// every `~/.claude-*` (one per account, e.g. an alias like
+/// `CLAUDE_CONFIG_DIR=~/.claude-work claude`). Falls back to `~/.claude`
+/// when there is none yet.
+fn config_dirs_in(home: &Path, env_dir: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = env_dir.into_iter().filter(|d| d.is_dir()).collect();
+    let default = home.join(".claude");
+    if is_config_dir(&default) {
+        dirs.push(default.clone());
+    }
+    let mut others: Vec<PathBuf> = fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".claude-"))
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && is_config_dir(p))
+        .collect();
+    others.sort();
+    dirs.extend(others);
+
+    // The same directory may come from the env var and the scan
+    let mut seen = Vec::new();
+    dirs.retain(|d| {
+        let key = fs::canonicalize(d).unwrap_or_else(|_| d.clone());
+        let new = !seen.contains(&key);
+        seen.push(key);
+        new
+    });
+    if dirs.is_empty() {
+        dirs.push(default);
+    }
+    dirs
+}
+
+fn settings_paths() -> Vec<PathBuf> {
+    let env_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    config_dirs_in(&home(), env_dir)
+        .into_iter()
+        .map(|d| d.join("settings.json"))
+        .collect()
 }
 
 fn installed_hook_path() -> PathBuf {
@@ -134,42 +184,54 @@ pub fn setup() -> Result<(), String> {
 
     let _ = fs::create_dir_all(home().join(".vibecraft/data"));
 
-    let path = settings_path();
-    let mut settings = load_settings(&path)?.unwrap_or_else(|| json!({}));
-    if path.exists() {
-        println!("Backed up settings: {}", backup(&path)?.display());
-    } else if let Some(dir) = path.parent() {
-        let _ = fs::create_dir_all(dir);
+    for path in settings_paths() {
+        register(&path, &target.to_string_lossy())?;
     }
-    add_vibecraft_hooks(&mut settings, &target.to_string_lossy());
-    save_json(&path, &settings);
-    println!("Updated settings: {}", path.display());
     println!("\nRestart Claude Code sessions for the hooks to take effect.");
     Ok(())
 }
 
+fn register(path: &Path, command: &str) -> Result<(), String> {
+    let mut settings = load_settings(path)?.unwrap_or_else(|| json!({}));
+    if path.exists() {
+        println!("Backed up settings: {}", backup(path)?.display());
+    } else if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    add_vibecraft_hooks(&mut settings, command);
+    save_json(path, &settings);
+    println!("Updated settings: {}", path.display());
+    Ok(())
+}
+
 pub fn uninstall() -> Result<(), String> {
-    let path = settings_path();
-    if let Some(mut settings) = load_settings(&path)? {
-        let removed = remove_vibecraft_hooks(&mut settings);
-        if removed > 0 {
-            println!("Backed up settings: {}", backup(&path)?.display());
-            if settings["hooks"].as_object().is_some_and(Map::is_empty)
-                && let Some(root) = settings.as_object_mut()
-            {
-                root.remove("hooks");
-            }
-            save_json(&path, &settings);
-            println!("Removed {removed} hook(s) from {}", path.display());
-        } else {
-            println!("No vibecraft hooks in {}", path.display());
-        }
+    for path in settings_paths() {
+        unregister(&path)?;
     }
     let hook = installed_hook_path();
     if fs::remove_file(&hook).is_ok() {
         println!("Removed: {}", hook.display());
     }
     println!("Your data in ~/.vibecraft/data was kept.");
+    Ok(())
+}
+
+fn unregister(path: &Path) -> Result<(), String> {
+    if let Some(mut settings) = load_settings(path)? {
+        let removed = remove_vibecraft_hooks(&mut settings);
+        if removed > 0 {
+            println!("Backed up settings: {}", backup(path)?.display());
+            if settings["hooks"].as_object().is_some_and(Map::is_empty)
+                && let Some(root) = settings.as_object_mut()
+            {
+                root.remove("hooks");
+            }
+            save_json(path, &settings);
+            println!("Removed {removed} hook(s) from {}", path.display());
+        } else {
+            println!("No vibecraft hooks in {}", path.display());
+        }
+    }
     Ok(())
 }
 
@@ -208,6 +270,45 @@ mod tests {
             settings["hooks"].as_object().unwrap().len(),
             HOOK_EVENTS.len()
         );
+    }
+
+    #[test]
+    fn finds_every_account_config_dir() {
+        let home = std::env::temp_dir().join(format!("vibecraft-setup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        for (dir, marker) in [
+            (".claude", "settings.json"),
+            (".claude-work", ".claude.json"),
+            (".claude-pessoal", "projects"),
+            (".claude-notes", ""), // no config marker: not an account
+        ] {
+            fs::create_dir_all(home.join(dir)).unwrap();
+            if !marker.is_empty() {
+                fs::write(home.join(dir).join(marker), "{}").unwrap();
+            }
+        }
+        fs::write(home.join(".claude.json"), "{}").unwrap(); // a file, not a dir
+
+        let names = |dirs: Vec<PathBuf>| -> Vec<String> {
+            dirs.iter()
+                .map(|d| d.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            names(config_dirs_in(&home, None)),
+            [".claude", ".claude-pessoal", ".claude-work"]
+        );
+        // CLAUDE_CONFIG_DIR comes first and isn't repeated
+        assert_eq!(
+            names(config_dirs_in(&home, Some(home.join(".claude-work")))),
+            [".claude-work", ".claude", ".claude-pessoal"]
+        );
+
+        // Fresh machine: falls back to ~/.claude
+        let empty = home.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert_eq!(names(config_dirs_in(&empty, None)), [".claude"]);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

@@ -47,7 +47,7 @@ fn main() {
             println!("Usage: vibecraft-server [setup | uninstall]");
             println!("  (no argument)  run the server (VIBECRAFT_PORT, default 4003)");
             println!(
-                "  setup          install the hook and register it in ~/.claude/settings.json"
+                "  setup          install the hook and register it in every Claude Code config dir (~/.claude, ~/.claude-*)"
             );
             println!("  uninstall      remove the hook (keeps ~/.vibecraft/data)");
             return;
