@@ -102,7 +102,7 @@ address. Nicknames go in `~/.vibecraft/devices-names.json`, by MAC address:
 The list comes from Linux's `/proc` (`GET /devices`, every 10 seconds while
 you're on that floor): the network of the default route (Docker's bridges are
 ignored) and the ARP table. Only devices that talked to this computer lately
-are in that table, so at most once a minute, and only while the bar is open,
+are in that table, so at most every 5 minutes, and only while the bar is open,
 the server sends an empty UDP packet to each address of the network (a
 private /24 or smaller) for the kernel to find who answers. No ports or
 services are probed. `VIBECRAFT_DEVICE_SCAN=0` turns that off (and the name

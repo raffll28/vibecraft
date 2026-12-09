@@ -8,7 +8,7 @@
 //!   their MAC address (flag 0x2: resolved)
 //!
 //! Only devices that talked to this computer lately are in the ARP table, so
-//! a scan (at most once a minute, only while someone asks for `/devices`)
+//! a scan (at most every 5 minutes, only while someone asks for `/devices`)
 //! sends an empty UDP datagram to every address of the network (port 9,
 //! discard): the kernel resolves each address's MAC (ARP) to send it, no
 //! root or ping needed. Only on private networks no larger than /24. Nothing
@@ -38,7 +38,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 /// Scans at most this often
-pub const SCAN_EVERY_MS: u64 = 60_000;
+pub const SCAN_EVERY_MS: u64 = 5 * 60_000;
 /// After probing, how long the kernel gets to resolve the addresses
 const SCAN_SETTLE: Duration = Duration::from_millis(1500);
 /// Gone this long, a device is forgotten
