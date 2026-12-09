@@ -189,14 +189,26 @@ mod tests {
     #[test]
     fn account_is_the_config_dir_name() {
         let account = |dir| account_from_config_dir(dir);
-        assert_eq!(account(Some("/home/u/.claude-work")).as_deref(), Some("work"));
-        assert_eq!(account(Some("/home/u/.claude-pessoal/")).as_deref(), Some("pessoal"));
-        assert_eq!(account(Some("/opt/team-config")).as_deref(), Some("team-config"));
+        assert_eq!(
+            account(Some("/home/u/.claude-work")).as_deref(),
+            Some("work")
+        );
+        assert_eq!(
+            account(Some("/home/u/.claude-pessoal/")).as_deref(),
+            Some("pessoal")
+        );
+        assert_eq!(
+            account(Some("/opt/team-config")).as_deref(),
+            Some("team-config")
+        );
         assert_eq!(account(Some("/home/u/.claude")), None);
         assert_eq!(account(Some("")), None);
         assert_eq!(account(Some("/")), None);
         assert_eq!(account(None), None);
         let long = format!("/x/{}", "a".repeat(60));
-        assert_eq!(account(Some(&long)).unwrap().chars().count(), MAX_ACCOUNT_CHARS + 1);
+        assert_eq!(
+            account(Some(&long)).unwrap().chars().count(),
+            MAX_ACCOUNT_CHARS + 1
+        );
     }
 }

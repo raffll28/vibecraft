@@ -189,7 +189,10 @@ mod tests {
 
     #[test]
     fn tells_close_frames_apart() {
-        assert!(is_close_frame(&close_frame(CLOSE_SERVER_STOPPED, "Server stopped")));
+        assert!(is_close_frame(&close_frame(
+            CLOSE_SERVER_STOPPED,
+            "Server stopped"
+        )));
         assert!(!is_close_frame(&text_frame("{}")));
         assert!(!is_close_frame(&pong_frame(b"")));
         assert!(!is_close_frame(&[]));

@@ -79,7 +79,11 @@ fn account_comes_from_the_claude_config_dir() {
         ("/home/u/.claude", None),
     ] {
         let event = single_with(input.clone(), &[("CLAUDE_CONFIG_DIR", dir)]);
-        assert_eq!(event.get("account").and_then(Value::as_str), account, "{dir}");
+        assert_eq!(
+            event.get("account").and_then(Value::as_str),
+            account,
+            "{dir}"
+        );
     }
 }
 
