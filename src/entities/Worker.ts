@@ -288,7 +288,9 @@ export class Worker {
 
   setActivity(activity: Activity): void {
     this.activity = activity
+    // The "!" takes the name tag's place while the person needs the user
     this.alert.visible = activity === 'attention'
+    this.tag.visible = !this.alert.visible
   }
 
   react(kind: Reaction): void {
