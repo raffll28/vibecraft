@@ -226,7 +226,7 @@ function setupFloors(): void {
     Bar: {
       url: '/devices',
       everyMs: 10000,
-      apply: data => scene.bar.setDevices(data === null ? null : parseDevices(data), Date.now()),
+      apply: data => scene.bar.setDevices(data === null ? null : parseDevices(data)),
       // The first scan takes a couple of seconds: show its result right away
       soon: () => scene.bar.scanning ? 2500 : null,
     },

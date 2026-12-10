@@ -88,8 +88,12 @@ framing) and inotify (direct libc FFI) are hand-written in
   an empty UDP datagram to port 9 of every address of a private /24-or-smaller
   network makes the kernel ARP them; then manufacturers (`oui.txt`, streamed,
   only for new MACs), reverse DNS (`getnameinfo` FFI) and a save. Remembered
-  in `data/devices.json` (`observe()`; 7 days gone → forgotten); nicknames
-  from `~/.vibecraft/devices-names.json`; `guess_kind()` by manufacturer.
+  in `data/devices.json` (`observe()`; 7 days gone → forgotten); `guess_kind()` by manufacturer.
+  `~/.vibecraft/devices-names.json` is the user's register by MAC
+  (`{name, kind, ip, ...notes}`; `parse_nicknames()`): a MAC already in it
+  is the same device and only gets its new `ip`, a new one is added with
+  `name: null` (`register()`, on every `/devices`; never rewritten while
+  it isn't valid JSON). Its `name` and `kind` override the guesses.
   `VIBECRAFT_DEVICE_SCAN=0` (the testkit sets it) only reads the ARP table.
 - `state.rs`: config from env vars, shared state behind a mutex, broadcast.
   Each WebSocket client has a writer thread fed by a bounded queue
@@ -242,7 +246,9 @@ every frame.
   hub, joined by the office's `route()`. `SEAT_ORDER` alternates stools and
   tables so name tags don't pile up. `bar/devices.ts` (pure,
   `tests/unit/barDevices.test.ts`): `/devices` validation, `barGuests()`
-  (online, or gone less than `OFFLINE_LINGER_MS`: gray), `deviceLabel()`,
+  (online only: one that leaves walks out), `deviceLabel()` (name and
+  address end, `Living room TV .12`; the router just its name, this
+  computer `host.<end>`),
   colors, `assignPlaces()` (router → bartender, this computer → VIP, people
   keep their seat). Name tags that overlap on screen are stacked every frame
   (`entities/tagStack.ts`, `tests/unit/tagStack.test.ts`): the person nearest

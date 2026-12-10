@@ -10,7 +10,7 @@ Where Vibecraft keeps data.
 | `data/events.jsonl` | Event log, one JSON event per line (append-only) | the hook |
 | `data/ports.json` | Ports seen open (number, program, network or local, last seen), so the server floor can show the ones that are off | the server |
 | `data/devices.json` | Devices seen on the local network (MAC, address, manufacturer, network name, last seen), so the bar can show the ones that left | the server |
-| `devices-names.json` | Your nicknames for devices, by MAC (optional) | you, by hand |
+| `devices-names.json` | Your register of devices, by MAC: `name` and `kind` shown in the bar, plus any notes | you; the server adds new devices and updates their `ip` |
 
 `events.jsonl` grows with every tool call. At startup the server loads the
 newest `VIBECRAFT_MAX_EVENTS` (1000) events and, once the file passes 10 MB,

@@ -3,7 +3,7 @@
  * (GET /devices) is a person in the bar: the router tends the bar, this
  * computer sits in the VIP armchair, the others take the stools, the tables,
  * or stand by the counter. A device that joins walks in through the door; one
- * that leaves goes gray for a while (OFFLINE_LINGER_MS) and then walks out.
+ * that leaves the network gets up and walks out.
  * The chalkboard by the door sums it up.
  *
  * The room is merged by the Builder and its shadow rendered once, like the
@@ -17,8 +17,7 @@ import { route } from '../office/layout.ts'
 import { BAR_DOOR, BAR_DOOR_PATH, BAR_PLACES, BAR_ROOM, type BarPlace, SEAT_ORDER } from './layout.ts'
 import { BAR_PALETTE, buildBarRoom, type BarRoom } from './room.ts'
 import {
-  assignPlaces, barGuests, type Device, deviceColor, deviceLabel, type DevicesSnapshot, macSeed, OFFLINE_LIGHT,
-  ONLINE_LIGHT,
+  assignPlaces, barGuests, type Device, deviceColor, deviceLabel, type DevicesSnapshot, macSeed, ONLINE_LIGHT,
 } from './devices.ts'
 
 export { BAR_ROOM }
@@ -40,8 +39,7 @@ const doorArrival: Arrival = { facing: Math.PI, sit: false, seatHeight: 0 }
 const placeArrival = (p: BarPlace): Arrival => ({ facing: p.facing, sit: p.sit, seatHeight: p.seatHeight })
 
 /** What each place has people do there */
-function activityAt(place: BarPlace, online: boolean): Activity {
-  if (!online) return 'idle'
+function activityAt(place: BarPlace): Activity {
   if (place.kind === 'bartender') return 'typing' // wiping the counter
   if (place.kind === 'stool') return 'thinking' // elbow on the counter
   return 'idle'
@@ -78,7 +76,7 @@ export class BarFloor {
   }
 
   /** The devices from GET /devices; null: the server didn't answer */
-  setDevices(snapshot: DevicesSnapshot | null, now: number): void {
+  setDevices(snapshot: DevicesSnapshot | null): void {
     if (!snapshot) {
       this.status = 'offline'
       this.drawBoard()
@@ -95,7 +93,7 @@ export class BarFloor {
       for (const g of this.guests.values()) g.worker.place(g.place.pos, placeArrival(g.place))
     }
 
-    const guests = barGuests(snapshot.devices, now)
+    const guests = barGuests(snapshot.devices)
     const current = new Map([...this.guests].map(([mac, g]) => [mac, g.place.index]))
     const seats = assignPlaces(guests, PLACE_ORDER, current)
 
@@ -125,8 +123,8 @@ export class BarFloor {
       }
       guest.device = device
       guest.worker.recolor(deviceColor(device))
-      guest.worker.setTag(deviceLabel(device), device.online ? ONLINE_LIGHT : OFFLINE_LIGHT)
-      guest.worker.setActivity(activityAt(place, device.online))
+      guest.worker.setTag(deviceLabel(device), ONLINE_LIGHT)
+      guest.worker.setActivity(activityAt(place))
     }
     this.drawBoard()
   }
@@ -191,13 +189,11 @@ export class BarFloor {
 
   private drawBoard(): void {
     const s = this.snapshot
-    const now = Date.now()
-    const guests = s ? barGuests(s.devices, now) : []
-    const online = guests.filter(d => d.online).length
-    const left = guests.length - online
+    const guests = s ? barGuests(s.devices) : []
+    const online = guests.length
     const seated = this.guests.size
     const time = s?.scannedAt ? new Date(s.scannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null
-    const key = JSON.stringify([this.status, online, left, guests.length - seated, s?.network, s?.interface, s?.scan, s?.scanning, time])
+    const key = JSON.stringify([this.status, online, guests.length - seated, s?.network, s?.interface, s?.scan, s?.scanning, time])
     if (key === this.drawn) return
     this.drawn = key
 
@@ -232,7 +228,6 @@ export class BarFloor {
         chalk(text, 64, y, 50, color, 600)
         y += 62
       }
-      if (left > 0) line(`${left} just left (gray)`, '#c9cdd2')
       if (guests.length > seated) line(`${guests.length - seated} more waiting outside`, '#ffd28a')
       line(s.network ? `${s.network} · ${s.interface}` : 'no network', '#cfe6ff')
       if (!s.interface) {

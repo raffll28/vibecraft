@@ -6,7 +6,7 @@
 import { strict as assert } from 'node:assert'
 import { describe, it } from 'node:test'
 import {
-  assignPlaces, barGuests, type Device, deviceColor, deviceLabel, macSeed, OFFLINE_COLOR, OFFLINE_LINGER_MS,
+  assignPlaces, barGuests, type Device, deviceColor, deviceLabel, macSeed,
   parseDevices, SELF_COLOR,
 } from '../../src/scene/bar/devices.ts'
 import { BAR_PLACES, SEAT_ORDER } from '../../src/scene/bar/layout.ts'
@@ -57,30 +57,24 @@ describe('GET /devices', () => {
 })
 
 describe('the bar', () => {
-  it('shows who is online, and who left a short while ago', () => {
-    const now = 10 * OFFLINE_LINGER_MS
-    const guests = barGuests([
-      device({ mac: 'on' }),
-      device({ mac: 'just-left', online: false, lastSeen: now - OFFLINE_LINGER_MS + 1 }),
-      device({ mac: 'long-gone', online: false, lastSeen: now - OFFLINE_LINGER_MS }),
-    ], now)
-    assert.deepEqual(guests.map(g => g.mac), ['on', 'just-left'])
+  it('shows only who is online: one that leaves walks out', () => {
+    const guests = barGuests([device({ mac: 'on' }), device({ mac: 'left', online: false })])
+    assert.deepEqual(guests.map(g => g.mac), ['on'])
   })
 
-  it('names devices: nickname, DNS name, then manufacturer or kind and address', () => {
-    assert.equal(deviceLabel(device({ nickname: 'Living room TV', name: 'lgtv' })), 'Living room TV')
-    assert.equal(deviceLabel(device({ name: 'Galaxy-S21', vendor: 'Samsung' })), 'Galaxy-S21')
-    assert.equal(deviceLabel(device({ vendor: 'Samsung', ip: '192.168.0.12' })), 'Samsung .12')
+  it('names devices: the most telling name and the address end', () => {
+    const at12 = { ip: '192.168.0.12' }
+    assert.equal(deviceLabel(device({ ...at12, nickname: 'Living room TV', name: 'lgtv' })), 'Living room TV .12')
+    assert.equal(deviceLabel(device({ ...at12, name: 'Galaxy-S21', vendor: 'Samsung' })), 'Galaxy-S21 .12')
+    assert.equal(deviceLabel(device({ ...at12, vendor: 'Samsung' })), 'Samsung .12')
     assert.equal(deviceLabel(device({ kind: 'phone', ip: '192.168.0.11' })), 'Phone .11')
-    assert.equal(deviceLabel(device({ role: 'router', vendor: 'Vantiva' })), 'Router · Vantiva')
-    assert.equal(deviceLabel(device({ role: 'self' })), 'This computer')
-    assert.equal(deviceLabel(device({ role: 'self', name: 'pc-System-Product-Name' })), 'This computer')
-    assert.equal(deviceLabel(device({ role: 'self', nickname: 'Desktop' })), 'Desktop')
+    assert.equal(deviceLabel(device({ role: 'router', vendor: 'Vantiva' })), 'Router')
+    assert.equal(deviceLabel(device({ role: 'router', nickname: 'Roteador' })), 'Roteador')
+    assert.equal(deviceLabel(device({ role: 'self', ip: '192.168.0.17', nickname: 'Desktop' })), 'host.17')
   })
 
-  it('colors this computer gold and devices that left gray', () => {
+  it('colors this computer gold, the others by kind', () => {
     assert.equal(deviceColor(device({ role: 'self' })), SELF_COLOR)
-    assert.equal(deviceColor(device({ role: 'self', online: false })), OFFLINE_COLOR)
     assert.notEqual(deviceColor(device({ kind: 'phone' })), deviceColor(device({ kind: 'tv' })))
   })
 

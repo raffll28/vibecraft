@@ -17,7 +17,7 @@ export interface Device {
   vendor: string | null
   /** From the network's DNS */
   name: string | null
-  /** From ~/.vibecraft/devices-names.json */
+  /** The name in ~/.vibecraft/devices-names.json */
   nickname: string | null
   kind: DeviceKind
   role: 'router' | 'self' | null
@@ -79,12 +79,9 @@ export function parseDevices(data: unknown): DevicesSnapshot | null {
   }
 }
 
-/** A device that left stays (gray) this long after it was last seen, then walks out */
-export const OFFLINE_LINGER_MS = 5 * 60 * 1000
-
-/** In the bar now: online, or left a short while ago (shown gray) */
-export function barGuests(devices: readonly Device[], now: number): Device[] {
-  return devices.filter(d => d.online || now - d.lastSeen < OFFLINE_LINGER_MS)
+/** In the bar now: the devices online (one that leaves walks out right away) */
+export function barGuests(devices: readonly Device[]): Device[] {
+  return devices.filter(d => d.online)
 }
 
 const KIND_LABEL: Record<DeviceKind, string> = {
@@ -100,14 +97,16 @@ const KIND_LABEL: Record<DeviceKind, string> = {
   unknown: 'Device',
 }
 
-/** Name tag: nickname, else the DNS name, else manufacturer (or kind) and the address's end */
+/**
+ * Name tag: the most telling name (the register's, else the DNS name, else
+ * the manufacturer or kind) and the address's end: "Living room TV .12".
+ * The router is just its name; this computer is "host.<end>".
+ */
 export function deviceLabel(d: Device): string {
-  if (d.nickname) return d.nickname
-  if (d.role === 'self') return 'This computer'
-  if (d.name) return d.name
-  if (d.role === 'router') return d.vendor ? `Router · ${d.vendor}` : 'Router'
   const end = d.ip.split('.').pop()
-  return `${d.vendor ?? KIND_LABEL[d.kind]} .${end}`
+  if (d.role === 'self') return `host.${end}`
+  if (d.role === 'router') return d.nickname ?? 'Router'
+  return `${d.nickname ?? d.name ?? d.vendor ?? KIND_LABEL[d.kind]} .${end}`
 }
 
 /** Shirt colors by kind; this computer in gold, the router (bartender) in white */
@@ -124,17 +123,13 @@ const KIND_COLOR: Record<DeviceKind, number> = {
   unknown: 0xd6c7b0,
 }
 export const SELF_COLOR = 0xfacc15
-/** A device that left, before it walks out */
-export const OFFLINE_COLOR = 0x7c7f84
 
 export function deviceColor(d: Device): number {
-  if (!d.online) return OFFLINE_COLOR
   return d.role === 'self' ? SELF_COLOR : KIND_COLOR[d.kind]
 }
 
-/** Name tag light: green online, gray gone */
+/** Name tag light: everyone in the bar is online */
 export const ONLINE_LIGHT = 0x22c55e
-export const OFFLINE_LIGHT = 0x8b939c
 
 /** Where a device would rather be: the router behind the counter, this computer in the VIP armchair */
 export function preferredPlaces(d: Device): PlacePreference[] {

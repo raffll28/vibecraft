@@ -16,9 +16,17 @@
 //!
 //! Who each device is: the manufacturer from the IEEE's OUI list
 //! (`oui.txt`, if installed), the name from a reverse DNS lookup (the router
-//! usually knows its DHCP clients' names), a nickname from
-//! `~/.vibecraft/devices-names.json` (`{"aa:bb:cc:dd:ee:ff": "Living room
-//! TV"}`), and a guess of its kind from the manufacturer.
+//! usually knows its DHCP clients' names), and a guess of its kind from the
+//! manufacturer.
+//!
+//! `~/.vibecraft/devices-names.json` is the user's register of devices, by
+//! MAC: `{"aa:bb:cc:dd:ee:ff": {"name": "Living room TV", "kind": "tv",
+//! "ip": "192.168.0.12", ...}}` (`name` and `kind` are shown in the bar, the
+//! rest is free notes). A device whose MAC is in it is the same device: only
+//! its `ip` is updated. One that isn't gets an entry (`name: null`) with what
+//! is known about it (`register()`). A name given as a plain string is
+//! turned into an entry. The file is never rewritten while it isn't valid
+//! JSON.
 //!
 //! Devices seen are remembered (`devices.json` next to the events file): one
 //! that leaves stays listed with `online: false` and when it was last seen,
@@ -549,19 +557,118 @@ fn save_known(path: &Path, known: &BTreeMap<String, Known>) {
     }
 }
 
-/// The user's nicknames: `{"aa:bb:cc:dd:ee:ff": "Living room TV"}`
-pub fn parse_nicknames(text: &str) -> HashMap<String, String> {
+/// The kinds of device the bar knows (`guess_kind()`, a register's `kind`)
+const KINDS: [&str; 10] = [
+    "router", "computer", "phone", "tv", "printer", "console", "speaker", "network", "gadget",
+    "unknown",
+];
+
+/// What the user's register says about a device
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Nickname {
+    pub name: Option<String>,
+    pub kind: Option<&'static str>,
+}
+
+/// The user's register (devices-names.json), by MAC: `{"name": ..., "kind": ...}`
+/// entries, or just a name
+pub fn parse_nicknames(text: &str) -> HashMap<String, Nickname> {
     let Ok(Value::Object(names)) = serde_json::from_str::<Value>(text) else {
         return HashMap::new();
     };
     names
         .iter()
-        .filter_map(|(mac, name)| {
-            let name = name.as_str()?.trim();
+        .filter_map(|(mac, entry)| {
             let mac = format_mac(&parse_mac(mac)?);
-            (!name.is_empty()).then(|| (mac, name.chars().take(40).collect()))
+            let (name, kind) = match entry {
+                Value::String(name) => (Some(name.as_str()), None),
+                Value::Object(e) => (
+                    e.get("name").and_then(Value::as_str),
+                    e.get("kind").and_then(Value::as_str),
+                ),
+                _ => return None,
+            };
+            let name = name
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(|n| n.chars().take(40).collect());
+            let kind = kind.and_then(|k| KINDS.iter().copied().find(|&known| known == k));
+            Some((mac, Nickname { name, kind }))
         })
         .collect()
+}
+
+/// Bring the register up to date with the devices online in `known`: a MAC
+/// already in it only gets its new address (and the manufacturer and DNS
+/// name if they were missing); a new one gets an entry. What the user wrote
+/// is kept. Returns whether it changed.
+pub fn register(
+    names: &mut serde_json::Map<String, Value>,
+    known: &BTreeMap<String, Known>,
+    now_ms: u64,
+) -> bool {
+    // The file's own spelling of each MAC
+    let keys: HashMap<String, String> = names
+        .keys()
+        .filter_map(|k| Some((format_mac(&parse_mac(k)?), k.clone())))
+        .collect();
+    let mut changed = false;
+    for (mac, k) in known.iter().filter(|(_, k)| k.online) {
+        let key = keys.get(mac).cloned().unwrap_or_else(|| mac.clone());
+        let entry = names.entry(key).or_insert(Value::Null);
+        match entry {
+            Value::Object(_) => {}
+            // Just a name: becomes an entry
+            Value::String(name) => {
+                *entry = json!({ "name": name.clone() });
+                changed = true;
+            }
+            // New (or not an entry): registered
+            _ => {
+                *entry = json!({ "name": null, "firstSeen": now_ms });
+                changed = true;
+            }
+        }
+        let Value::Object(e) = entry else {
+            unreachable!()
+        };
+        for (field, value, always) in [
+            ("ip", Some(&k.ip), true),
+            ("vendor", k.vendor.as_ref(), false),
+            ("hostname", k.name.as_ref(), false),
+        ] {
+            let Some(value) = value else { continue };
+            let current = e.get(field).filter(|v| !v.is_null());
+            if (always || current.is_none()) && current.and_then(Value::as_str) != Some(value) {
+                e.insert(field.into(), json!(value));
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Read the register, update it (`register()`) and write it back if it
+/// changed; left alone when it isn't valid JSON
+fn update_register(path: &Path, known: &BTreeMap<String, Known>, now_ms: u64) {
+    let mut names = match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(names)) => names,
+            _ => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(_) => return,
+    };
+    if !register(&mut names, known, now_ms) {
+        return;
+    }
+    let Ok(text) = serde_json::to_string_pretty(&Value::Object(names)) else {
+        return;
+    };
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, text + "\n").is_ok() {
+        let _ = fs::rename(&tmp, path);
+    }
 }
 
 // ============================================================================
@@ -636,6 +743,7 @@ pub fn list(paths: &Paths, scan: bool, now_ms: u64) -> Value {
             let (net, memory) = (net.clone(), paths.memory.clone());
             thread::spawn(move || run_scan(&net, own, scan, &memory));
         }
+        update_register(&paths.nicknames, known, now_ms);
         (known.clone(), state.scanned_at_ms, state.scanning)
     });
 
@@ -654,13 +762,18 @@ pub fn list(paths: &Paths, scan: bool, now_ms: u64) -> Value {
                 None
             };
             let private = is_private_mac(&parsed);
+            let nickname = nicknames.get(mac).cloned().unwrap_or_default();
+            let kind = nickname
+                .kind
+                .filter(|_| role.is_none())
+                .unwrap_or_else(|| guess_kind(k.vendor.as_deref(), private, role));
             json!({
                 "mac": mac,
                 "ip": k.ip,
                 "vendor": k.vendor,
                 "name": k.name,
-                "nickname": nicknames.get(mac),
-                "kind": guess_kind(k.vendor.as_deref(), private, role),
+                "nickname": nickname.name,
+                "kind": kind,
                 "role": role,
                 "online": k.online,
                 "lastSeen": k.last_seen_ms,
@@ -868,11 +981,73 @@ wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
     #[test]
     fn nicknames() {
         let names = parse_nicknames(
-            r#"{"1C-AF-4A-7A-41-F6": " Phone ", "bad": "x", "90:58:51:ad:0a:01": 3}"#,
+            r#"{"1C-AF-4A-7A-41-F6": " Phone ", "bad": "x", "90:58:51:ad:0a:01": 3,
+                "80:60:b7:ae:0d:9a": {"name": "PS5", "kind": "console", "model": "x"},
+                "b0:7b:25:a9:4d:cb": {"name": null, "kind": "spaceship"}}"#,
         );
-        assert_eq!(names.len(), 1);
-        assert_eq!(names["1c:af:4a:7a:41:f6"], "Phone");
+        assert_eq!(names.len(), 3);
+        assert_eq!(names["1c:af:4a:7a:41:f6"].name.as_deref(), Some("Phone"));
+        let ps5 = &names["80:60:b7:ae:0d:9a"];
+        assert_eq!(
+            (ps5.name.as_deref(), ps5.kind),
+            (Some("PS5"), Some("console"))
+        );
+        assert_eq!(names["b0:7b:25:a9:4d:cb"], Nickname::default());
         assert!(parse_nicknames("not json").is_empty());
+    }
+
+    #[test]
+    fn the_register_keeps_a_device_by_its_mac() {
+        let tv = mac("1c:af:4a:7a:41:f6");
+        let mut known = BTreeMap::new();
+        observe(&mut known, &[(Ipv4Addr::new(192, 168, 0, 12), tv)], 1000);
+        let mut names = serde_json::from_str::<Value>(
+            r#"{"1C:AF:4A:7A:41:F6": {"name": "TV", "model": "Q60", "ip": "192.168.0.9"}, "aa:bb:cc:dd:ee:ff": "Old"}"#,
+        )
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .clone();
+
+        // Known MAC (spelled differently): same device, only the address moves
+        assert!(register(&mut names, &known, 1000));
+        assert_eq!(names.len(), 2);
+        assert_eq!(
+            names["1C:AF:4A:7A:41:F6"],
+            json!({"name": "TV", "model": "Q60", "ip": "192.168.0.12"})
+        );
+        assert_eq!(names["aa:bb:cc:dd:ee:ff"], json!("Old"));
+        assert!(!register(&mut names, &known, 2000));
+
+        // A new device: registered once, with what's known
+        let phone = mac("da:c1:5b:06:4e:bd");
+        observe(
+            &mut known,
+            &[
+                (Ipv4Addr::new(192, 168, 0, 12), tv),
+                (Ipv4Addr::new(192, 168, 0, 14), phone),
+            ],
+            3000,
+        );
+        known.get_mut("da:c1:5b:06:4e:bd").unwrap().name = Some("android-1".into());
+        assert!(register(&mut names, &known, 3000));
+        assert_eq!(
+            names["da:c1:5b:06:4e:bd"],
+            json!({"name": null, "firstSeen": 3000, "ip": "192.168.0.14", "hostname": "android-1"})
+        );
+        assert!(!register(&mut names, &known, 4000));
+
+        // A plain name becomes an entry when its device shows up
+        observe(
+            &mut known,
+            &[(Ipv4Addr::new(192, 168, 0, 30), mac("aa:bb:cc:dd:ee:ff"))],
+            5000,
+        );
+        assert!(register(&mut names, &known, 5000));
+        assert_eq!(
+            names["aa:bb:cc:dd:ee:ff"],
+            json!({"name": "Old", "ip": "192.168.0.30"})
+        );
     }
 
     #[test]
