@@ -11,6 +11,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Point } from '../scene/office/layout.ts'
 import { alertBubbleTexture, blobShadowTexture, drawNameTag } from '../scene/office/textures.ts'
+import type { TagBox } from './tagStack.ts'
 
 /** What the person is doing where they are */
 export type Activity = 'idle' | 'thinking' | 'typing' | 'attention'
@@ -48,6 +49,10 @@ const WALK_SPEED = 1.7 // m/s
 const BASE_SCALE = 1.35
 /** Name tag height as a fraction of the view (constant on screen) */
 const TAG_SCREEN_HEIGHT = 0.026
+/** The pill's share of the tag canvas's height (drawNameTag: 8 px margins on 80) */
+const PILL_HEIGHT = 0.8
+
+const tmp = new THREE.Vector3()
 
 const SKIN = [0xf2c6a0, 0xe0a982, 0xc68a62, 0x8d5a3b, 0xf5d5bc]
 const HAIR = [0x2b1d14, 0x5a3825, 0x8a5a2b, 0xd9b26b, 0x1c1c1c, 0xb5523b, 0x9aa0a6]
@@ -125,6 +130,13 @@ export class Worker {
   private tagDrawn = ''
   private tagName = ''
   private tagStatus = 0
+  /** The pill's width as a fraction of the tag canvas */
+  private tagPill = 1
+  /** How far the tag is lifted (in pill heights): target and eased value */
+  private tagLift = 0
+  private tagLiftNow = 0
+  /** Joins a lifted tag to the head */
+  private stem: THREE.Sprite
   private alert: THREE.Sprite
   private geometries: THREE.BufferGeometry[] = []
 
@@ -212,6 +224,15 @@ export class Worker {
     this.tag.renderOrder = 10
     this.root.add(this.tag)
 
+    // Bottom at the head, grows up to a lifted tag (setTagLift)
+    this.stem = new THREE.Sprite(new THREE.SpriteMaterial({
+      color: opts.color, depthTest: false, transparent: true, opacity: 0.9, sizeAttenuation: false,
+    }))
+    this.stem.center.set(0.5, 0)
+    this.stem.renderOrder = 9
+    this.stem.visible = false
+    this.root.add(this.stem)
+
     this.alert = new THREE.Sprite(new THREE.SpriteMaterial({
       map: alertBubbleTexture(), depthTest: false, transparent: true, sizeAttenuation: false,
     }))
@@ -245,6 +266,7 @@ export class Worker {
     this.armMeshes[0].geometry.dispose()
     const armGeo = armGeometry(color, this.skin)
     for (const arm of this.armMeshes) arm.geometry = armGeo
+    this.stem.material.color.set(color)
     // Redraw the tag with the new outline
     if (this.tagDrawn) {
       this.tagDrawn = ''
@@ -259,8 +281,28 @@ export class Worker {
     this.tagDrawn = key
     this.tagName = name
     this.tagStatus = status
-    drawNameTag(this.tagCtx, 512, 80, name, status, this.color)
+    this.tagPill = drawNameTag(this.tagCtx, 512, 80, name, status, this.color)
     this.tagTexture.needsUpdate = true
+  }
+
+  /**
+   * The tag's pill on screen, unlifted, in units of half the view's height
+   * (x scaled by the aspect ratio); null while it isn't shown.
+   */
+  tagBox(camera: THREE.PerspectiveCamera): TagBox | null {
+    if (!this.tag.visible || this.presence < 1) return null
+    this.tag.getWorldPosition(tmp)
+    const depth = tmp.distanceTo(camera.position)
+    tmp.project(camera)
+    // Sprites without size attenuation are as tall as their scale at distance 1
+    const tagH = TAG_SCREEN_HEIGHT / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)
+    const h = tagH * PILL_HEIGHT
+    return { x: tmp.x * camera.aspect, y: tmp.y - h / 2, w: tagH * 6.4 * this.tagPill, h, depth }
+  }
+
+  /** Lift the tag above the person's head by this many pill heights (see tagStack.ts) */
+  setTagLift(pills: number): void {
+    this.tagLift = pills
   }
 
   /** Put the person somewhere right away (no walking) */
@@ -464,6 +506,17 @@ export class Worker {
     const headTop = TAG_Y + this.body.position.y
     this.tag.position.y = headTop
     this.alert.position.y = headTop + 0.3 + Math.sin(t * 5) * 0.04
+
+    // Lifted tag (shifted on screen through its center) on a stem
+    this.tagLiftNow += (this.tagLift - this.tagLiftNow) * Math.min(1, dt * 8)
+    if (Math.abs(this.tagLift - this.tagLiftNow) < 1e-3) this.tagLiftNow = this.tagLift
+    const lift = this.tagLiftNow * PILL_HEIGHT // in tag heights
+    this.tag.center.y = 0.5 - lift
+    this.stem.visible = this.tag.visible && lift > PILL_HEIGHT / 2
+    if (this.stem.visible) {
+      this.stem.position.y = headTop
+      this.stem.scale.set(0.0022 / this.scale, (lift - PILL_HEIGHT / 2 + 0.05) * TAG_SCREEN_HEIGHT / this.scale, 1)
+    }
   }
 
   dispose(): void {
@@ -474,5 +527,6 @@ export class Worker {
     this.tagTexture.dispose()
     this.tag.material.dispose()
     this.alert.material.dispose()
+    this.stem.material.dispose()
   }
 }

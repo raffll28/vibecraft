@@ -150,7 +150,8 @@ function fit(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): str
 }
 
 /** Draw a floating name tag: pill with a status light and the name */
-export function drawNameTag(ctx: CanvasRenderingContext2D, w: number, h: number, name: string, status: number, accent: number): void {
+/** Draws the pill centered on the canvas; returns its width as a fraction of the canvas */
+export function drawNameTag(ctx: CanvasRenderingContext2D, w: number, h: number, name: string, status: number, accent: number): number {
   ctx.clearRect(0, 0, w, h)
   ctx.font = `600 30px ${FONT}`
   const text = fit(ctx, name, w - 110)
@@ -180,6 +181,7 @@ export function drawNameTag(ctx: CanvasRenderingContext2D, w: number, h: number,
   ctx.fillStyle = '#ffffff'
   ctx.textBaseline = 'middle'
   ctx.fillText(text, x + 52, cy + 1)
+  return pillW / w
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {

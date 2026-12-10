@@ -110,7 +110,7 @@ export class OfficeScene {
       Bar: {
         group: this.bar.group,
         corners: roomCorners(BAR_ROOM.width, BAR_ROOM.depth, BAR_ROOM.wallHeight),
-        update: dt => this.bar.update(dt),
+        update: dt => this.bar.update(dt, this.camera),
         onShow: () => this.bar.onShow(),
       },
       Office: {

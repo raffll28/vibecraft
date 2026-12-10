@@ -12,6 +12,7 @@
 
 import * as THREE from 'three'
 import { Worker, type Activity, type Arrival } from '../../entities/Worker.ts'
+import { stackTags, type TagBox } from '../../entities/tagStack.ts'
 import { route } from '../office/layout.ts'
 import { BAR_DOOR, BAR_DOOR_PATH, BAR_PLACES, BAR_ROOM, type BarPlace, SEAT_ORDER } from './layout.ts'
 import { BAR_PALETTE, buildBarRoom, type BarRoom } from './room.ts'
@@ -146,10 +147,28 @@ export class BarFloor {
     })
   }
 
-  update(dt: number): void {
+  update(dt: number, camera: THREE.PerspectiveCamera): void {
     for (const g of this.guests.values()) g.worker.update(dt)
     for (const w of this.leaving) w.update(dt)
     this.updateDoor(dt)
+    this.stackTags(camera)
+  }
+
+  /** Name tags that overlap on screen: the ones behind go up (tagStack.ts) */
+  private stackTags(camera: THREE.PerspectiveCamera): void {
+    const workers: Worker[] = []
+    const boxes: TagBox[] = []
+    for (const w of [...[...this.guests.values()].map(g => g.worker), ...this.leaving]) {
+      const box = w.tagBox(camera)
+      if (!box) {
+        w.setTagLift(0)
+        continue
+      }
+      workers.push(w)
+      boxes.push(box)
+    }
+    const lifts = stackTags(boxes, boxes.length ? boxes[0].h * 0.15 : 0)
+    workers.forEach((w, i) => w.setTagLift(lifts[i] / boxes[i].h))
   }
 
   /** Open the door while someone is near it */

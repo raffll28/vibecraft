@@ -244,7 +244,10 @@ every frame.
   `tests/unit/barDevices.test.ts`): `/devices` validation, `barGuests()`
   (online, or gone less than `OFFLINE_LINGER_MS`: gray), `deviceLabel()`,
   colors, `assignPlaces()` (router → bartender, this computer → VIP, people
-  keep their seat). `bar/room.ts` builds it with the Builder; the chalkboard
+  keep their seat). Name tags that overlap on screen are stacked every frame
+  (`entities/tagStack.ts`, `tests/unit/tagStack.test.ts`): the person nearest
+  the camera keeps theirs, the ones behind lift above it on a stem
+  (`Worker.tagBox()` / `setTagLift()`). `bar/room.ts` builds it with the Builder; the chalkboard
   by the door is a canvas redrawn only when its text changes.
 - Server floor: smaller room (`SERVER_ROOM`) so it frames closer; 18 racks
   (6 per row, spaced wide for big screens on tall stands), filled front row
